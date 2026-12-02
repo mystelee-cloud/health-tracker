@@ -27,7 +27,7 @@ function rangeText(it) {
 }
 const DIR = { lower: '낮은 쪽이 참고 방향', higher: '높은 쪽이 참고 방향', range: '참고범위 안쪽이 참고 방향', qual: '음성·정상 쪽이 참고 방향', none: '비교 안 함' };
 const CHANGE_LABEL = { better: '참고 방향', worse: '반대 방향', same: '변동 작음' };
-const PRIVATE_LINE = '회사와 무관한 개인 프로젝트이며, 회사와 만든 사람 모두 어떤 데이터도 열람·수집하지 않습니다.';
+const PRIVATE_LINE = '상업적인 서비스가 아닌 개인 프로젝트이며, 어떤 데이터도 열람·수집하지 않습니다.';
 
 const FLAG_LABEL = { high: '높음', low: '낮음', abnormal: '이상' };
 const flagPill = f => f ? `<span class="fm fm-${f}">${FLAG_LABEL[f] || '이상'}</span>` : '';
@@ -156,7 +156,7 @@ function privacyHTML() {
       <li><b>사용 통계, 분석 도구, 광고 추적</b>이 없습니다.</li>
       <li><b>앱 화면 파일</b>은 GitHub Pages에서 받습니다. GitHub는 보안을 위해 접속 IP를 기록하지만, 만든 사람은 그 기록을 볼 수 없습니다.</li>
       <li><b>백업</b>은 내보내기 파일뿐입니다. 앱을 지우거나 브라우저 데이터를 지우면 기록도 사라집니다.</li>
-      <li><b>내보낸 파일</b>은 암호화되지 않은 건강 정보입니다. 메신저나 클라우드에 올리면 그곳에 남으니, 가능하면 USB 케이블이나 근거리 공유로 옮기세요.</li>
+      <li><b>내보낸 파일</b>은 암호화되지 않은 건강 정보이니 저장할 때 주의하시기 바랍니다.</li>
       <li>색과 H/L 표시는 이전 수치·참고범위와 비교한 결과일 뿐 의학적 판단이 아닙니다.</li>
       <li>${esc(PRIVATE_LINE)}</li>
     </ul>
