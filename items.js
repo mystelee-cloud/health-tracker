@@ -2,6 +2,9 @@
 // better: 'lower'(낮을수록 좋음) | 'higher'(높을수록 좋음) | 'range'(참고범위 안이 좋음) | 'qual'(정성 결과) | 'none'(비교 안 함)
 // min/max: 참고범위. normal: 정성 항목의 정상값.
 // tags: 검색용 장기·질환 태그.
+// female: 여성 기준 범위. 이 값이 있는 항목은 기본 min/max가 남성 기준이고, 성별을 고르지 않으면 기본값으로 판정하지 않는다.
+//   여성 범위는 흔히 쓰이는 검사실 기준값이다. 결과지에 참고치가 적혀 있으면 그 기록은 결과지 참고치로 판정한다.
+// 인바디 체지방량·체수분·단백질·무기질·제지방량·기초대사량은 키·몸무게로 사람마다 계산되는 범위라 기본값을 두지 않는다.
 
 export const CATEGORIES = [
   '신체계측', '혈압', '눈·귀', '인바디', '일반혈액', '빈혈', '간기능', '간염',
@@ -16,7 +19,7 @@ export const ITEMS = [
   I('height', '키', '신체계측', 'cm', 'none', { tags: ['체형'] }),
   I('weight', '몸무게', '신체계측', 'kg', 'lower', { aliases: ['체중'], tags: ['비만', '체형'] }),
   I('bmi', '체질량지수(BMI)', '신체계측', 'kg/m²', 'range', { min: 18.5, max: 22.9, aliases: ['BMI'], tags: ['비만', '체형'] }),
-  I('waist', '허리둘레', '신체계측', 'cm', 'lower', { max: 89.9, refText: '90 미만', aliases: ['복부둘레'], tags: ['비만', '복부비만', '체형'] }),
+  I('waist', '허리둘레', '신체계측', 'cm', 'lower', { max: 89.9, refText: '90 미만', female: { max: 84.9, refText: '85 미만' }, aliases: ['복부둘레'], tags: ['비만', '복부비만', '체형'] }),
 
   // 혈압
   I('sbp', '수축기 혈압', '혈압', 'mmHg', 'lower', { max: 119, refText: '120 미만', aliases: ['최고혈압'], tags: ['혈압', '고혈압', '심장', '심혈관'] }),
@@ -31,20 +34,20 @@ export const ITEMS = [
   // 인바디
   I('ib_score', '인바디 점수', '인바디', '점', 'higher', { tags: ['인바디', '체성분', '비만', '근육'] }),
   I('ib_smm', '골격근량', '인바디', 'kg', 'higher', { aliases: ['근육량'], tags: ['인바디', '체성분', '근육'] }),
-  I('ib_bfm', '체지방량', '인바디', 'kg', 'lower', { min: 8.3, max: 16.6, tags: ['인바디', '체성분', '비만', '지방'] }),
-  I('ib_pbf', '체지방률', '인바디', '%', 'lower', { min: 10, max: 20, tags: ['인바디', '체성분', '비만', '지방'] }),
-  I('ib_whr', '복부지방률', '인바디', '', 'lower', { min: 0.80, max: 0.90, aliases: ['허리엉덩이둘레비', 'WHR'], tags: ['인바디', '비만', '복부비만', '지방'] }),
+  I('ib_bfm', '체지방량', '인바디', 'kg', 'lower', { tags: ['인바디', '체성분', '비만', '지방'] }),
+  I('ib_pbf', '체지방률', '인바디', '%', 'lower', { min: 10, max: 20, female: { min: 18, max: 28 }, tags: ['인바디', '체성분', '비만', '지방'] }),
+  I('ib_whr', '복부지방률', '인바디', '', 'lower', { min: 0.80, max: 0.90, female: { min: 0.75, max: 0.85 }, aliases: ['허리엉덩이둘레비', 'WHR'], tags: ['인바디', '비만', '복부비만', '지방'] }),
   I('ib_vfl', '내장지방레벨', '인바디', '', 'lower', { max: 9, refText: '10 미만', tags: ['인바디', '비만', '복부비만', '지방', '내장지방'] }),
-  I('ib_tbw', '체수분', '인바디', 'L', 'range', { min: 38.9, max: 47.5, tags: ['인바디', '체성분'] }),
-  I('ib_protein', '단백질(체성분)', '인바디', 'kg', 'range', { min: 10.4, max: 12.8, tags: ['인바디', '체성분', '근육'] }),
-  I('ib_mineral', '무기질', '인바디', 'kg', 'range', { min: 3.60, max: 4.40, tags: ['인바디', '체성분', '뼈'] }),
-  I('ib_ffm', '제지방량', '인바디', 'kg', 'higher', { min: 52.9, max: 64.7, tags: ['인바디', '체성분', '근육'] }),
-  I('ib_bmr', '기초대사량', '인바디', 'kcal', 'higher', { min: 1692, max: 1986, tags: ['인바디', '대사', '비만'] }),
+  I('ib_tbw', '체수분', '인바디', 'L', 'range', { tags: ['인바디', '체성분'] }),
+  I('ib_protein', '단백질(체성분)', '인바디', 'kg', 'range', { tags: ['인바디', '체성분', '근육'] }),
+  I('ib_mineral', '무기질', '인바디', 'kg', 'range', { tags: ['인바디', '체성분', '뼈'] }),
+  I('ib_ffm', '제지방량', '인바디', 'kg', 'higher', { tags: ['인바디', '체성분', '근육'] }),
+  I('ib_bmr', '기초대사량', '인바디', 'kcal', 'higher', { tags: ['인바디', '대사', '비만'] }),
   I('ib_obesity', '비만도', '인바디', '%', 'range', { min: 90, max: 110, tags: ['인바디', '비만'] }),
 
   // 일반혈액
   I('wbc', '백혈구(WBC)', '일반혈액', '천/uL', 'range', { min: 3.9, max: 9.8, tags: ['혈액', '면역', '염증'] }),
-  I('rbc', '적혈구(RBC)', '일반혈액', '백만/uL', 'range', { min: 4.2, max: 6.5, tags: ['혈액', '빈혈'] }),
+  I('rbc', '적혈구(RBC)', '일반혈액', '백만/uL', 'range', { min: 4.2, max: 6.5, female: { min: 3.8, max: 5.5 }, tags: ['혈액', '빈혈'] }),
   I('plt', '혈소판', '일반혈액', '천/uL', 'range', { min: 150, max: 450, tags: ['혈액', '지혈'] }),
   I('mcv', '평균적혈구용적(MCV)', '일반혈액', 'fL', 'range', { min: 82, max: 105, tags: ['혈액', '빈혈'] }),
   I('mch', '평균혈구혈색소(MCH)', '일반혈액', 'pg', 'range', { min: 26, max: 33, tags: ['혈액', '빈혈'] }),
@@ -57,14 +60,14 @@ export const ITEMS = [
   I('mono', '단핵구', '일반혈액', '%', 'range', { min: 0, max: 10, tags: ['혈액', '면역'] }),
 
   // 빈혈
-  I('hb', '혈색소(Hb)', '빈혈', 'g/dL', 'range', { min: 13.0, max: 18.0, aliases: ['헤모글로빈'], tags: ['혈액', '빈혈'] }),
+  I('hb', '혈색소(Hb)', '빈혈', 'g/dL', 'range', { min: 13.0, max: 18.0, female: { min: 12.0, max: 16.0 }, aliases: ['헤모글로빈'], tags: ['혈액', '빈혈'] }),
   I('iron', '혈청 철', '빈혈', 'µg/dL', 'range', { min: 59, max: 158, aliases: ['철분'], tags: ['혈액', '빈혈'] }),
   I('tibc', 'TIBC(총철결합능)', '빈혈', 'µg/dL', 'range', { min: 250, max: 410, tags: ['혈액', '빈혈'] }),
 
   // 간기능
   I('ast', 'AST(GOT)', '간기능', 'IU/L', 'lower', { min: 1, max: 40, aliases: ['GOT', '간수치'], tags: ['간', '간기능'] }),
   I('alt', 'ALT(GPT)', '간기능', 'IU/L', 'lower', { min: 1, max: 35, aliases: ['GPT', '간수치'], tags: ['간', '간기능', '지방간'] }),
-  I('ggt', '감마지티피(GGT)', '간기능', 'IU/L', 'lower', { min: 11, max: 63, aliases: ['감마GTP', 'γ-GTP', '간수치'], tags: ['간', '간기능', '음주', '담도'] }),
+  I('ggt', '감마지티피(GGT)', '간기능', 'IU/L', 'lower', { min: 11, max: 63, female: { min: 8, max: 35 }, aliases: ['감마GTP', 'γ-GTP', '간수치'], tags: ['간', '간기능', '음주', '담도'] }),
   I('alp', '알칼리포스파타제(ALP)', '간기능', 'IU/L', 'range', { min: 43, max: 115, tags: ['간', '간기능', '담도', '뼈'] }),
   I('tprotein', '총단백(T-Protein)', '간기능', 'g/dL', 'range', { min: 6.6, max: 8.7, tags: ['간', '영양'] }),
   I('albumin', '알부민', '간기능', 'g/dL', 'range', { min: 3.5, max: 5.2, tags: ['간', '영양', '신장'] }),
@@ -94,7 +97,7 @@ export const ITEMS = [
 
   // 신장기능
   I('bun', '혈중요소질소(BUN)', '신장기능', 'mg/dL', 'range', { min: 8, max: 20, tags: ['신장', '콩팥'] }),
-  I('cr', '크레아티닌', '신장기능', 'mg/dL', 'range', { min: 0.5, max: 1.2, aliases: ['Creatinine'], tags: ['신장', '콩팥', '통풍'] }),
+  I('cr', '크레아티닌', '신장기능', 'mg/dL', 'range', { min: 0.5, max: 1.2, female: { min: 0.5, max: 1.1 }, aliases: ['Creatinine'], tags: ['신장', '콩팥', '통풍'] }),
   I('bc_ratio', 'BUN/Cr 비율', '신장기능', '', 'range', { min: 7.0, max: 29, tags: ['신장', '콩팥'] }),
   I('egfr', '신사구체여과율(e-GFR)', '신장기능', 'mL/min/1.73m²', 'higher', { min: 60, aliases: ['GFR', '사구체여과율'], tags: ['신장', '콩팥', '통풍'] }),
   I('crcl', '크레아티닌 청소율(CrCl)', '신장기능', 'mL/min', 'higher', { tags: ['신장', '콩팥'] }),
@@ -113,7 +116,7 @@ export const ITEMS = [
   I('u_wbc', '요중 백혈구', '소변', '개/HPF', 'qual', { normal: '0-0', tags: ['소변', '방광', '염증'] }),
 
   // 통풍·염증
-  I('uric', '요산(Uric Acid)', '통풍·염증', 'mg/dL', 'lower', { min: 0.1, max: 8, aliases: ['요산'], tags: ['통풍', '관절', '신장', '음주'] }),
+  I('uric', '요산(Uric Acid)', '통풍·염증', 'mg/dL', 'lower', { min: 0.1, max: 8, female: { min: 0.1, max: 6.0 }, aliases: ['요산'], tags: ['통풍', '관절', '신장', '음주'] }),
   I('ra', '류마티스인자(RA)', '통풍·염증', 'IU/mL', 'lower', { min: 0, max: 15, tags: ['관절', '류마티스', '염증'] }),
   I('crp', 'CRP', '통풍·염증', 'mg/dL', 'lower', { min: 0, max: 0.5, aliases: ['염증수치'], tags: ['염증', '관절', '심혈관'] }),
   I('rpr', '매독(RPR)', '통풍·염증', '', 'qual', { normal: '음성', aliases: ['성병'], tags: ['감염', '성병'] }),

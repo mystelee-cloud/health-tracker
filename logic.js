@@ -25,13 +25,84 @@ export function qualRank(item, v) {
 }
 
 // 참고범위 밖인지: 'high' | 'low' | 'abnormal' | null
+// maxExcl/minExcl: '40 미만'처럼 경계값 자체가 범위 밖인 경우
 export function outOfRange(item, v) {
   if (item.better === 'qual') return qualRank(item, v) > 0 ? 'abnormal' : null;
   const n = toNumber(v);
   if (n === null) return null;
-  if (item.max !== undefined && n > item.max) return 'high';
-  if (item.min !== undefined && n < item.min) return 'low';
+  if (item.max !== undefined && (item.maxExcl ? n >= item.max : n > item.max)) return 'high';
+  if (item.min !== undefined && (item.minExcl ? n <= item.min : n < item.min)) return 'low';
   return null;
+}
+
+// ---------- 결과지 참고치 해석 ----------
+const NUM = '(-?\\d+(?:\\.\\d+)?)';
+const RANGE_RE = new RegExp(`${NUM}\\s*(?:~|–|—|-)\\s*${NUM}`);
+const LE_RE = new RegExp(`(?:≤|<=|=<)\\s*${NUM}|${NUM}\\s*이하`);
+const LT_RE = new RegExp(`<\\s*${NUM}|${NUM}\\s*미만`);
+const GE_RE = new RegExp(`(?:≥|>=|=>)\\s*${NUM}|${NUM}\\s*이상`);
+const GT_RE = new RegExp(`>\\s*${NUM}|${NUM}\\s*초과`);
+// 성별 표시 뒤에는 숫자나 부등호가 와야 한다(mg 같은 단위 글자와 헷갈리지 않게)
+const SEX_RE = /(^|[\s(\[\/,;|])(남자|남성|남|여자|여성|여|male|female|m|f)\s*[:：)\]]?\s*(?=[<>≤≥=\-\d.]|\d)/gi;
+
+const num = m => parseFloat(m.slice(1).find(x => x !== undefined));
+
+// 성별 표시가 없는 한 덩어리 → { min?, max?, minExcl?, maxExcl? } | null
+function parseSimple(s) {
+  let m = s.match(RANGE_RE);
+  if (m) return { min: parseFloat(m[1]), max: parseFloat(m[2]) };
+  if ((m = s.match(LE_RE))) return { max: num(m) };
+  if ((m = s.match(LT_RE))) return { max: num(m), maxExcl: true };
+  if ((m = s.match(GE_RE))) return { min: num(m) };
+  if ((m = s.match(GT_RE))) return { min: num(m), minExcl: true };
+  return null;
+}
+
+// 결과지 참고치 문자열 → 범위 | { male, female } | null(읽지 못함)
+export function parseRef(ref) {
+  const s = String(ref ?? '').replace(/,(?=\d{3}\b)/g, '').trim();
+  if (!s) return null;
+  const marks = [...s.matchAll(SEX_RE)].map(m => ({
+    sex: /^(남|m)/i.test(m[2]) ? 'male' : 'female',
+    start: m.index + m[1].length,
+    end: m.index + m[0].length
+  }));
+  if (marks.length) {
+    const out = {};
+    marks.forEach((mk, i) => {
+      const seg = s.slice(mk.end, i + 1 < marks.length ? marks[i + 1].start : s.length);
+      const r = parseSimple(seg);
+      if (r && !out[mk.sex]) out[mk.sex] = r;
+    });
+    return out.male || out.female ? out : null;
+  }
+  return parseSimple(s);
+}
+
+// 해석한 참고치에서 이 사람에게 맞는 범위를 고른다. 남녀가 함께 적혔는데 성별을 모르면 null.
+export function pickRange(parsed, sex) {
+  if (!parsed) return null;
+  if (parsed.male || parsed.female) return sex ? parsed[sex] || null : null;
+  return parsed;
+}
+
+// 기록에 저장된 결과지 참고치가 있으면 그 범위로 바꾼 항목을 돌려준다
+export function withRef(item, ref, sex) {
+  if (!ref || item.better === 'qual') return item;
+  const r = pickRange(parseRef(ref), sex);
+  if (!r) return item;
+  const { min, max, minExcl, maxExcl, refText, needsSex, ...rest } = item;
+  return { ...rest, ...r, refText: String(ref).trim(), fromReport: true };
+}
+
+// 성별에 따라 기준이 다른 항목(female 범위가 있는 항목)을 고른 성별로 맞춘다.
+// 기본 min/max는 남성 기준이다. 성별을 모르면 범위를 빼고 needsSex를 붙인다.
+export function resolveSex(item, sex) {
+  if (!item.female) return item;
+  const { female, min, max, minExcl, maxExcl, refText, ...rest } = item;
+  if (sex === 'female') return { ...rest, ...female };
+  if (sex === 'male') return { ...rest, min, max, minExcl, maxExcl, refText };
+  return { ...rest, needsSex: true };
 }
 
 function rangeDistance(item, n) {
@@ -66,11 +137,11 @@ export function compare(item, prev, cur) {
   return null;
 }
 
-// 항목 목록 = 기본 항목 + 사용자 항목, 태그 덮어쓰기 반영
-export function buildItems(customItems = [], overrides = {}) {
+// 항목 목록 = 기본 항목 + 사용자 항목, 태그 덮어쓰기 반영, 성별 기준 적용
+export function buildItems(customItems = [], overrides = {}, sex = '') {
   return [...ITEMS, ...customItems].map(it => {
     const o = overrides[it.id];
-    return o ? { ...it, ...o } : it;
+    return resolveSex(o ? { ...it, ...o } : it, sex);
   });
 }
 
@@ -78,8 +149,10 @@ export function sortRecords(records) {
   return [...records].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 }
 
-// 각 기록·항목 칸에 직전 측정값과 비교한 결과를 붙인다
-export function annotate(items, records) {
+// 각 기록·항목 칸에 직전 측정값과 비교한 결과를 붙인다.
+// 판정 순서: ① 그 기록의 결과지 참고치(r.refs) ② 고른 성별의 기본 범위 ③ 공통 기본 범위
+// (②③은 buildItems가 미리 맞춰 둔다)
+export function annotate(items, records, { sex = '' } = {}) {
   const sorted = sortRecords(records);
   const out = {};
   for (const it of items) {
@@ -87,7 +160,9 @@ export function annotate(items, records) {
     out[it.id] = sorted.map(r => {
       const v = r.values?.[it.id];
       if (v === undefined || v === null || v === '') return null;
-      const cell = { value: v, change: compare(it, prev, v), flag: outOfRange(it, v), prev };
+      const jit = withRef(it, r.refs?.[it.id], sex);
+      const cell = { value: v, change: compare(jit, prev, v), flag: outOfRange(jit, v), prev };
+      if (jit.fromReport) cell.ref = jit.refText;
       prev = v;
       return cell;
     });

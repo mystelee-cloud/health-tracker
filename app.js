@@ -1,5 +1,5 @@
 import { CATEGORIES } from './items.js';
-import { buildItems, annotate, sortRecords, searchItems, searchFindings, findingTags, outOfRange, toNumber } from './logic.js';
+import { buildItems, annotate, sortRecords, searchItems, searchFindings, findingTags, outOfRange, toNumber, parseRef, pickRange, withRef } from './logic.js';
 import { store } from './store.js';
 import { extractFromFiles } from './extract.js';
 import { PROVIDERS, getProvider } from './providers/index.js';
@@ -11,9 +11,12 @@ const QUICK = ['간', '통풍', '콜레스테롤', '당뇨', '신장', '혈압',
 
 const state = { view: 'table', category: '전체', filter: 'all', oorOpen: !window.matchMedia('(max-width: 640px)').matches, query: '', editing: null };
 
-function items() { return buildItems(store.customItems(), store.overrides()); }
+const sex = () => store.profile().sex;
+function items() { return buildItems(store.customItems(), store.overrides(), sex()); }
+const ann = (list, recs) => annotate(list, recs, { sex: sex() });
 
 function rangeText(it) {
+  if (it.needsSex) return '성별을 고르면 판정';
   if (it.refText) return it.refText;
   if (it.better === 'qual') return it.normal ? `정상: ${it.normal}` : '';
   if (it.min !== undefined && it.max !== undefined) return `${it.min}~${it.max}`;
@@ -33,7 +36,7 @@ function cellHTML(it, cell) {
   const n = toNumber(cell.value), p = toNumber(cell.prev);
   if (cell.change && cell.change !== 'same' && n !== null && p !== null) arrow = n > p ? '▲' : '▼';
   else if (cell.change && cell.change !== 'same') arrow = cell.change === 'better' ? '↑' : '↓';
-  const title = (cell.prev !== null && cell.prev !== undefined ? `직전 ${cell.prev}` : '첫 측정') + (cell.flag ? ` · 참고범위 밖(${FLAG_LABEL[cell.flag] || '이상'})` : '');
+  const title = (cell.prev !== null && cell.prev !== undefined ? `직전 ${cell.prev}` : '첫 측정') + (cell.ref ? ` · 결과지 참고치 ${cell.ref}` : '') + (cell.flag ? ` · 참고범위 밖(${FLAG_LABEL[cell.flag] || '이상'})` : '');
   return `<td class="${cls}" title="${esc(title)}"><span class="cv"><span class="num">${esc(cell.value)}</span>${arrow ? `<span class="ar">${arrow}</span>` : ''}</span>${cell.flag ? flagPill(cell.flag) : ''}</td>`;
 }
 
@@ -51,7 +54,7 @@ function passFilter(latest, nofilter) {
 
 function tableHTML(list, records, { group = false, nofilter = false } = {}) {
   if (!records.length) return emptyHTML();
-  const { sorted, cells } = annotate(list, records);
+  const { sorted, cells } = ann(list, records);
   const years = [];
   sorted.forEach(r => {
     const y = r.date.slice(0, 4);
@@ -97,7 +100,7 @@ const LEGEND = `<div class="legend">
 
 function summaryHTML(all, recs) {
   if (!recs.length) return '';
-  const { sorted, cells } = annotate(all, recs);
+  const { sorted, cells } = ann(all, recs);
   const flagged = [];
   let worse = 0, better = 0;
   for (const it of all) {
@@ -111,7 +114,7 @@ function summaryHTML(all, recs) {
   const list = flagged.map(({ it, cell, rec }) => `<li><button class="oor" data-item="${esc(it.id)}">
       <span class="oor-n">${esc(it.name)}<small>${esc(it.category)}${rec.id !== last.id ? ' · ' + esc(rec.date) : ''}</small></span>
       <span class="oor-v"><b>${esc(cell.value)}</b> <small>${esc(it.unit)}</small></span>
-      <span class="oor-r">${esc(rangeText(it))}</span>
+      <span class="oor-r">${esc(cell.ref || rangeText(it))}</span>
       ${flagPill(cell.flag)}</button></li>`).join('');
   const seg = (k, label, n) => `<button class="seg ${state.filter === k ? 'on' : ''}" data-filter="${k}" aria-pressed="${state.filter === k}">${label}${n !== undefined ? ` <b>${n}</b>` : ''}</button>`;
   return `<div class="summary">
@@ -175,7 +178,7 @@ function viewFindings() {
 
 // ---------- 입력 ----------
 function blankRecord() {
-  return { id: '', date: new Date().toISOString().slice(0, 10), type: '중간 혈액검사', place: '', note: '', values: {}, findings: [], extras: [] };
+  return { id: '', date: new Date().toISOString().slice(0, 10), type: '중간 혈액검사', place: '', note: '', values: {}, refs: {}, findings: [], extras: [] };
 }
 
 function viewInput() {
@@ -186,8 +189,8 @@ function viewInput() {
     const its = all.filter(i => i.category === cat);
     const n = its.filter(i => filled.has(i.id)).length;
     return `<details ${n ? 'open' : ''}><summary>${esc(cat)} <span class="count">${n}/${its.length}</span></summary>
-      <div class="fields">${its.map(i => `<label class="field ${outOfRange(i, r.values[i.id]) ? 'flag' : ''}"><span>${esc(i.name)}<small>${esc(i.unit)} ${esc(rangeText(i))}</small></span>
-        <input data-val="${esc(i.id)}" value="${esc(r.values[i.id] ?? '')}" ${i.better === 'qual' ? 'placeholder="음성/양성 등"' : 'inputmode="decimal"'}></label>`).join('')}</div></details>`;
+      <div class="fields">${its.map(i => { const ji = withRef(i, r.refs?.[i.id], sex()); return `<label class="field ${outOfRange(ji, r.values[i.id]) ? 'flag' : ''}"><span>${esc(i.name)}<small>${esc(i.unit)} ${esc(ji.fromReport ? '결과지 ' + ji.refText : rangeText(i))}</small></span>
+        <input data-val="${esc(i.id)}" value="${esc(r.values[i.id] ?? '')}" ${i.better === 'qual' ? 'placeholder="음성/양성 등"' : 'inputmode="decimal"'}></label>`; }).join('')}</div></details>`;
   }).join('');
   const extras = (r.extras || []).map((x, idx) => `<div class="extra" data-extra="${idx}">
       <b>${esc(x.name)}</b> <span>${esc(x.value)} ${esc(x.unit)}</span> <span class="muted">참고치 ${esc(x.ref || '-')}</span>
@@ -238,7 +241,7 @@ function collectForm() {
   r.place = $('#f-place').value.trim(); r.note = $('#f-note').value.trim();
   document.querySelectorAll('[data-val]').forEach(inp => {
     const v = inp.value.trim();
-    if (v === '') delete r.values[inp.dataset.val];
+    if (v === '') { delete r.values[inp.dataset.val]; if (r.refs) delete r.refs[inp.dataset.val]; }
     else { const n = toNumber(v); r.values[inp.dataset.val] = n !== null && /^-?[\d.,]+$/.test(v) ? n : v; }
   });
   r.findings = [...document.querySelectorAll('.frow')].map(row => ({
@@ -261,10 +264,12 @@ async function runExtract() {
     const ids = new Set(all.map(i => i.id));
     let matched = 0;
     r.extras = r.extras || [];
+    r.refs = r.refs || {};
     for (const v of res.values || []) {
       if (v.item_id && ids.has(v.item_id)) {
         const n = toNumber(v.value);
         r.values[v.item_id] = n !== null && /^-?[\d.,]+$/.test(String(v.value).trim()) ? n : v.value; matched++;
+        if (v.ref) r.refs[v.item_id] = v.ref; else delete r.refs[v.item_id];
       } else if (v.name && v.value) r.extras.push(v);
     }
     r.findings = [...(r.findings || []), ...(res.findings || [])];
@@ -275,11 +280,6 @@ async function runExtract() {
   }
 }
 
-function parseRef(ref) {
-  const m = String(ref || '').match(/(-?\d+(?:\.\d+)?)\s*[~\-–]\s*(-?\d+(?:\.\d+)?)/);
-  return m ? { min: parseFloat(m[1]), max: parseFloat(m[2]) } : {};
-}
-
 function addExtraAsItem(idx) {
   collectForm();
   const r = state.editing; const x = r.extras[idx];
@@ -287,11 +287,12 @@ function addExtraAsItem(idx) {
   const id = 'c_' + x.name.toLowerCase().replace(/[^\w가-힣]+/g, '_').slice(0, 40);
   const cis = store.customItems();
   if (!cis.some(c => c.id === id) && !items().some(i => i.id === id)) {
-    cis.push({ id, name: x.name, category: '사용자 추가', unit: x.unit || '', better: dir, ...parseRef(x.ref), tags: [] });
+    cis.push({ id, name: x.name, category: '사용자 추가', unit: x.unit || '', better: dir, ...(pickRange(parseRef(x.ref), sex()) || {}), tags: [] });
     store.saveCustomItems(cis);
   }
   const n = toNumber(x.value);
   r.values[id] = n !== null ? n : x.value;
+  if (x.ref) (r.refs = r.refs || {})[id] = x.ref;
   r.extras.splice(idx, 1);
   render();
 }
@@ -325,7 +326,7 @@ function sparkline(it, points) {
 
 function openItem(id) {
   const it = items().find(i => i.id === id);
-  const { sorted, cells } = annotate([it], store.records());
+  const { sorted, cells } = ann([it], store.records());
   const pts = sorted.map((r, i) => cells[id][i] && { date: r.date, type: r.type, ...cells[id][i] }).filter(Boolean);
   modal(`<h2>${esc(it.name)}</h2>
     <p class="muted">${esc(it.category)} · ${esc(it.unit)} · 참고 ${esc(rangeText(it) || '없음')} · ${DIR[it.better]}</p>
@@ -354,6 +355,12 @@ function viewSettings() {
         <button class="btn danger" id="clear">전체 삭제</button>
       </div>
       <p id="persist" class="muted"></p>
+    </div>
+    <div class="card"><h3>판정 기준</h3>
+      <label class="block">성별 <select id="sex">
+        ${[['', '고르지 않음'], ['male', '남성'], ['female', '여성']].map(([v, l]) => `<option value="${v}" ${v === sex() ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      <p class="muted">헤모글로빈, 허리둘레처럼 성별마다 기준이 다른 항목을 판정하는 데만 씁니다. 결과지에 참고치가 적혀 있으면 그 참고치가 먼저입니다. 고르지 않으면 이런 항목은 결과지 참고치가 있을 때만 판정합니다. 이 기기에만 저장되고 AI 서비스로 보내지 않습니다.</p>
     </div>
     <div class="card" id="ai-card">${aiSettingsHTML(s, s.provider)}</div>
     <div class="card"><h3>안내</h3>
@@ -490,6 +497,7 @@ function bind() {
       store.clearAll(); render(); toast('모두 삭제했습니다.');
     };
     bindAiSettings();
+    $('#sex').onchange = () => { store.saveProfile({ sex: $('#sex').value }); toast('성별 기준을 저장했습니다.'); };
   }
 }
 
@@ -500,7 +508,7 @@ document.querySelector('nav').onclick = e => {
 };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-const APP_VERSION = 'v5 (2026-12-02)';
+const APP_VERSION = 'v6 (2026-12-02)';
 // 표를 화면 높이에 맞추려고 상단 머리 높이를 CSS 변수로 넘긴다.
 const setHeadH = () => document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
 setHeadH();

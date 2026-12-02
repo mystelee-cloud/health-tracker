@@ -3,8 +3,11 @@ const K = {
   records: 'ht.records',
   customItems: 'ht.customItems',
   overrides: 'ht.itemOverrides',
-  settings: 'ht.settings'
+  settings: 'ht.settings',
+  profile: 'ht.profile'
 };
+
+const SEXES = ['male', 'female'];
 
 function read(key, fallback) {
   try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
@@ -32,6 +35,9 @@ export const store = {
   saveOverrides: o => write(K.overrides, o),
   settings: () => migrateSettings(read(K.settings, {})),
   saveSettings: s => write(K.settings, migrateSettings(s)),
+  // 판정 기준용 성별. 기기에만 저장하고, 사용자가 내보내기를 할 때만 파일에 들어간다.
+  profile: () => { const p = read(K.profile, {}); return { sex: SEXES.includes(p.sex) ? p.sex : '' }; },
+  saveProfile: p => write(K.profile, { sex: SEXES.includes(p.sex) ? p.sex : '' }),
 
   upsertRecord(rec) {
     const rs = this.records().filter(r => r.id !== rec.id);
@@ -43,12 +49,14 @@ export const store = {
   // 내보내기 파일에는 API 키를 넣지 않는다
   exportData() {
     return {
-      format: 'health-tracker-export', version: 1, exportedAt: new Date().toISOString(),
-      records: this.records(), customItems: this.customItems(), itemOverrides: this.overrides()
+      format: 'health-tracker-export', version: 2, exportedAt: new Date().toISOString(),
+      records: this.records(), customItems: this.customItems(), itemOverrides: this.overrides(), profile: this.profile()
     };
   },
 
-  // 같은 id의 기록은 가져온 파일 쪽으로 바꾸고, 나머지는 합친다
+  // 같은 id의 기록은 가져온 파일 쪽으로 바꾸고, 나머지는 합친다.
+  // v1 파일(성별·결과지 참고치 없음)도 그대로 가져온다. v2에서 늘어난 것은 기록의 refs와 profile뿐이라 변환이 필요 없다.
+  // 성별은 이 기기에 아직 고르지 않았을 때만 파일 쪽 값을 쓴다.
   importData(data) {
     if (!data || data.format !== 'health-tracker-export' || !Array.isArray(data.records)) {
       throw new Error('건강검진 관리 앱에서 내보낸 파일이 아닙니다.');
@@ -60,6 +68,7 @@ export const store = {
     (data.customItems || []).forEach(i => ci.set(i.id, i));
     this.saveCustomItems([...ci.values()]);
     this.saveOverrides({ ...this.overrides(), ...(data.itemOverrides || {}) });
+    if (!this.profile().sex && SEXES.includes(data.profile?.sex)) this.saveProfile({ sex: data.profile.sex });
     return data.records.length;
   },
 
