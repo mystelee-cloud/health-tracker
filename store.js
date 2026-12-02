@@ -4,7 +4,8 @@ const K = {
   customItems: 'ht.customItems',
   overrides: 'ht.itemOverrides',
   settings: 'ht.settings',
-  profile: 'ht.profile'
+  profile: 'ht.profile',
+  consent: 'ht.consent'
 };
 
 const SEXES = ['male', 'female'];
@@ -23,7 +24,9 @@ export function migrateSettings(raw) {
   const models = { ...(s.models || {}) };
   if (typeof s.apiKey === 'string' && s.apiKey && !keys.anthropic) keys.anthropic = s.apiKey;
   if (typeof s.model === 'string' && s.model && !models.anthropic) models.anthropic = s.model;
-  return { provider: typeof s.provider === 'string' && s.provider ? s.provider : 'anthropic', keys, models };
+  // acks: 학습 사용 경고를 확인한 서비스별 키 지문(키 자체가 아니다)
+  const acks = s.acks && typeof s.acks === 'object' ? { ...s.acks } : {};
+  return { provider: typeof s.provider === 'string' && s.provider ? s.provider : 'anthropic', keys, models, acks };
 }
 
 export const store = {
@@ -38,6 +41,9 @@ export const store = {
   // 판정 기준용 성별. 기기에만 저장하고, 사용자가 내보내기를 할 때만 파일에 들어간다.
   profile: () => { const p = read(K.profile, {}); return { sex: SEXES.includes(p.sex) ? p.sex : '' }; },
   saveProfile: p => write(K.profile, { sex: SEXES.includes(p.sex) ? p.sex : '' }),
+  // "확인하고 시작하기" 기록. 기기에만 저장한다.
+  consent: () => read(K.consent, null),
+  saveConsent: c => write(K.consent, c),
 
   upsertRecord(rec) {
     const rs = this.records().filter(r => r.id !== rec.id);

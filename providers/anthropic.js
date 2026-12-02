@@ -28,6 +28,10 @@ export default {
   host: 'api.anthropic.com',
   keyHint: 'sk-ant-...',
   keyPage: 'https://console.anthropic.com/settings/keys',
+  // 키 발급 안내. 확인한 사실만 쓴다(계획 문서 부록 A).
+  guide: {
+    billing: '사용하려면 결제 정보나 크레딧 등록이 필요할 수 있습니다. 콘솔의 결제(Billing) 화면을 확인하세요.'
+  },
   models: [
     { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (기본, 정확도 우선)' },
     { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (더 저렴)' }
@@ -56,6 +60,14 @@ export default {
     const text = (r.json.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
     const stop = r.json.stop_reason;
     return { text, stopReason: stop === 'refusal' ? 'refusal' : stop === 'max_tokens' ? 'max_tokens' : 'end' };
+  },
+
+  // 연결 확인: 모델 정보만 조회한다(결과지를 보내지 않고 비용도 들지 않는다)
+  async check({ apiKey, model }) {
+    const res = await fetch('https://api.anthropic.com/v1/models/' + encodeURIComponent(model), {
+      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }
+    });
+    if (!res.ok) throw new Error(this.explainError(res.status, await res.json().catch(() => ({})), model));
   },
 
   explainError(status, body, model) {

@@ -3,6 +3,7 @@ import { buildItems, annotate, sortRecords, searchItems, searchFindings, finding
 import { store } from './store.js';
 import { extractFromFiles } from './extract.js';
 import { PROVIDERS, getProvider } from './providers/index.js';
+import { CONSENT_VERSION, CONSENT_POINTS, consentValid, detectEnv, installSteps, checklistState, keyFingerprint } from './start.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -24,7 +25,9 @@ function rangeText(it) {
   if (it.min !== undefined) return `${it.min} 이상`;
   return '';
 }
-const DIR = { lower: '낮을수록 좋음', higher: '높을수록 좋음', range: '참고범위 안이 좋음', qual: '정상값이 좋음', none: '비교 안 함' };
+const DIR = { lower: '낮은 쪽이 참고 방향', higher: '높은 쪽이 참고 방향', range: '참고범위 안쪽이 참고 방향', qual: '음성·정상 쪽이 참고 방향', none: '비교 안 함' };
+const CHANGE_LABEL = { better: '참고 방향', worse: '반대 방향', same: '변동 작음' };
+const PRIVATE_LINE = '회사와 무관한 개인 프로젝트이며, 회사와 만든 사람 모두 어떤 데이터도 열람·수집하지 않습니다.';
 
 const FLAG_LABEL = { high: '높음', low: '낮음', abnormal: '이상' };
 const flagPill = f => f ? `<span class="fm fm-${f}">${FLAG_LABEL[f] || '이상'}</span>` : '';
@@ -87,16 +90,86 @@ function tableHTML(list, records, { group = false, nofilter = false } = {}) {
 }
 
 function emptyHTML() {
-  return `<div class="empty-state">
-    <p>아직 저장된 결과가 없습니다.</p>
-    <p class="muted">설정 탭에서 초기 데이터 파일(seed-2025-2026.json)을 가져오거나, 입력 탭에서 새 결과를 넣어 주세요.</p>
-    <div class="actions center"><button class="btn" data-go="settings">설정으로 가기</button> <button class="btn ghost" data-go="input">새 결과 입력</button></div>
-  </div>`;
+  return `<p class="muted pad">아직 저장된 결과가 없습니다.</p>${checklistHTML()}`;
+}
+
+// ---------- 처음 시작 ----------
+const env = () => detectEnv(navigator, q => window.matchMedia(q));
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
+
+function consentHTML() {
+  return `<section><div class="card consent">
+    <h2>시작하기 전에 확인해 주세요</h2>
+    <ol>${CONSENT_POINTS.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
+    <p class="muted">${esc(PRIVATE_LINE)}</p>
+    <div class="actions"><button class="btn primary" id="consentOk">확인하고 시작하기</button></div>
+  </div></section>`;
+}
+
+function checklistHTML() {
+  const e = env();
+  const s = store.settings();
+  const p = getProvider(s.provider);
+  const steps = checklistState({ env: e, sex: sex(), hasKey: !!s.keys[p.id], recordCount: store.records().length });
+  const body = {
+    install: `<p>${esc(installSteps(e))}</p>${installPrompt && !e.standalone ? '<button class="btn small" id="installApp">지금 설치</button>' : ''}
+      ${e.ios ? '<p class="muted">아이폰·아이패드는 사파리와 홈 화면 앱이 저장 공간을 따로 씁니다. 홈 화면 앱 안에서 시작해야 데이터가 이어집니다.</p>' : ''}`,
+    sex: `<label class="block">성별 <select id="startSex">${[['', '고르지 않음'], ['male', '남성'], ['female', '여성']].map(([v, l]) => `<option value="${v}" ${v === sex() ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <p class="muted">헤모글로빈, 허리둘레처럼 성별마다 기준이 다른 항목을 판정하는 데만 씁니다.</p>`,
+    key: `<p>결과지 PDF·사진에서 수치를 자동으로 뽑으려면 AI 서비스 API 키가 필요합니다. 키 없이 직접 입력만으로도 쓸 수 있습니다.</p>
+      <div class="actions"><button class="btn small" data-guide="${esc(p.id)}">키 발급 방법</button> <button class="btn small ghost" data-go="settings">설정에서 키 넣기</button></div>`,
+    first: `<p>결과지를 올려 자동 추출하거나 직접 입력하세요. 다른 기기에서 내보낸 파일이 있으면 설정 → 가져오기로 넣습니다.</p>
+      <div class="actions"><button class="btn small" data-go="input">새 결과 입력</button></div>`
+  };
+  return `<div class="card start"><h3>처음 쓰는 방법</h3><ol class="steps">${steps.map(st => `<li class="${st.done ? 'done' : ''}">
+      <div class="st-h"><span class="st-mark">${st.done ? '✓' : ''}</span><b>${esc(st.title)}</b>${st.optional ? ' <span class="muted">(선택)</span>' : ''}</div>
+      <div class="st-b">${body[st.id]}</div></li>`).join('')}</ol>
+    <p class="muted">데이터 처리 안내와 앱 버전은 설정 탭 아래쪽에 있습니다.</p></div>`;
+}
+
+function viewStart() { return `<section>${checklistHTML()}</section>`; }
+
+function guideHTML(p) {
+  return `<h2>${esc(p.label)} API 키 발급 방법</h2>
+    <ol>
+      <li>아래 주소를 열고 가입하거나 로그인합니다.<br><a href="${esc(p.keyPage)}" target="_blank" rel="noopener noreferrer">${esc(p.keyPage)}</a></li>
+      <li>새 API 키를 만듭니다.</li>
+      <li>만들어진 키(<code>${esc(p.keyHint)}</code>)를 바로 복사합니다. 키를 다시 보여 주지 않는 서비스가 많습니다.</li>
+      <li>이 앱의 설정 → API 키 칸에 붙여넣고 "연결 확인"을 누른 뒤 저장합니다.</li>
+    </ol>
+    <h3>결제</h3><p>${esc(p.guide?.billing || '')}</p>
+    ${p.trainingRisk ? `<p class="warn">${esc(p.trainingRisk)}</p>` : ''}
+    <h3>비용</h3><p>한 번 추출하는 비용은 모델과 결과지 장수에 따라 다릅니다. 서비스 콘솔에서 월 사용 한도를 걸어 두세요.</p>
+    <h3>키 보관</h3><ul>
+      <li>키는 이 기기 브라우저에만 저장되고 내보내기 파일에는 들어가지 않습니다.</li>
+      <li>여러 사람이 함께 쓰는 PC에서는 키를 넣지 마세요.</li>
+      <li>다 쓴 키는 설정에서 지우고 저장하면 됩니다.</li>
+      <li>키가 새어 나갔다고 생각되면 서비스 콘솔에서 그 키를 없애고 새로 만드세요.</li></ul>
+    <p class="muted">서비스 화면의 메뉴 이름은 바뀔 수 있습니다. 이 안내는 2026-12-02에 확인했습니다.</p>
+    <div class="actions"><button class="btn ghost" data-close>닫기</button></div>`;
+}
+
+// 학습 사용 가능성이 있는 서비스로 처음 추출할 때 경고. 확인하면 그 키의 지문을 저장해 다시 묻지 않는다.
+function confirmTrainingRisk(p, key) {
+  const fp = keyFingerprint(key);
+  if (!p.trainingRisk || store.settings().acks[p.id] === fp) return Promise.resolve(true);
+  return new Promise(resolve => {
+    modal(`<h2>보내기 전에 확인해 주세요</h2><p class="warn">${esc(p.trainingRisk)}</p>
+      <div class="actions"><button class="btn primary" data-ans="paid">유료 등급 키입니다</button>
+      <button class="btn" data-ans="accept">알고 계속합니다</button>
+      <button class="btn ghost" data-ans="cancel">취소</button></div>`, () => resolve(false));
+    document.querySelectorAll('[data-ans]').forEach(b => b.onclick = () => {
+      const ok = b.dataset.ans !== 'cancel';
+      if (ok) { const cur = store.settings(); store.saveSettings({ ...cur, acks: { ...cur.acks, [p.id]: fp } }); }
+      closeModal(true); resolve(ok);
+    });
+  });
 }
 
 const LEGEND = `<div class="legend">
-  <span><i class="sw better"></i>좋아짐</span><span><i class="sw worse"></i>나빠짐</span><span><i class="sw same"></i>거의 같음(2% 미만)</span>
-  <span><b class="fm fm-high">높음</b> <b class="fm fm-low">낮음</b> 참고범위 밖</span><span class="muted">색은 직전 측정값과 비교</span></div>`;
+  <span><i class="sw better"></i>참고 방향으로 변동</span><span><i class="sw worse"></i>반대 방향으로 변동</span><span><i class="sw same"></i>변동 2% 미만</span>
+  <span><b class="fm fm-high">높음</b> <b class="fm fm-low">낮음</b> 참고범위 밖</span><span class="muted">이전 수치 대비 변동이며 의학적 판단이 아닙니다</span></div>`;
 
 function summaryHTML(all, recs) {
   if (!recs.length) return '';
@@ -120,9 +193,9 @@ function summaryHTML(all, recs) {
   return `<div class="summary">
     <div class="sum-head">
       <div><div class="eyebrow">최근 검사</div><div class="sum-date">${esc(last.date.replace(/-/g, '.'))} <span class="muted">${esc(last.type)}</span></div></div>
-      <div class="segs" role="group" aria-label="표 보기">${seg('all', '전체')}${seg('flag', '범위 밖', flagged.length)}${seg('worse', '나빠짐', worse)}</div>
+      <div class="segs" role="group" aria-label="표 보기">${seg('all', '전체')}${seg('flag', '범위 밖', flagged.length)}${seg('worse', '반대 방향 변동', worse)}</div>
     </div>
-    ${flagged.length ? `<details class="oor-box" ${state.oorOpen ? 'open' : ''}><summary>참고범위를 벗어난 항목 <b>${flagged.length}</b>개 <span class="muted">· 직전보다 좋아짐 ${better} · 나빠짐 ${worse}</span></summary><ul class="oor-list">${list}</ul></details>` : '<p class="ok">최근 값 중 참고범위를 벗어난 항목이 없습니다.</p>'}
+    ${flagged.length ? `<details class="oor-box" ${state.oorOpen ? 'open' : ''}><summary>참고범위를 벗어난 항목 <b>${flagged.length}</b>개 <span class="muted">· 이전 수치 대비 참고 방향 ${better} · 반대 방향 ${worse}</span></summary><ul class="oor-list">${list}</ul></details>` : '<p class="ok">최근 값 중 참고범위를 벗어난 항목이 없습니다.</p>'}
   </div>`;
 }
 
@@ -194,13 +267,13 @@ function viewInput() {
   }).join('');
   const extras = (r.extras || []).map((x, idx) => `<div class="extra" data-extra="${idx}">
       <b>${esc(x.name)}</b> <span>${esc(x.value)} ${esc(x.unit)}</span> <span class="muted">참고치 ${esc(x.ref || '-')}</span>
-      <select data-xdir="${idx}"><option value="lower">낮을수록 좋음</option><option value="higher">높을수록 좋음</option><option value="range">범위 안이 좋음</option><option value="qual">음성/정상이 좋음</option><option value="none">비교 안 함</option></select>
+      <select data-xdir="${idx}">${Object.entries(DIR).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
       <button class="btn small" data-xadd="${idx}">새 항목으로 추가</button> <button class="btn small ghost" data-xdel="${idx}">버리기</button></div>`).join('');
   return `<section>
     <h2>${r.id ? '결과 수정' : '새 결과 입력'}</h2>
     <div class="card">
       <h3>1. 결과지에서 자동 추출 <span class="muted">(선택)</span></h3>
-      <p class="muted">PDF나 사진을 여러 장 고를 수 있습니다. 추출하는 동안에만 파일이 ${esc(getProvider(store.settings().provider).label)} 서버(${esc(getProvider(store.settings().provider).host)})로 전송되고, 저장은 이 기기에만 됩니다.</p>
+      <p class="muted">PDF나 사진을 여러 장 고를 수 있습니다. 추출하는 동안에만 파일이 ${esc(getProvider(store.settings().provider).label)} 서버(${esc(getProvider(store.settings().provider).host)})로 전송되고, 저장은 이 기기에만 됩니다.${getProvider(store.settings().provider).trainingRisk ? ' <b>무료 등급 키라면 결과지가 서비스 개선에 쓰일 수 있습니다.</b>' : ''}</p>
       <input type="file" id="files" accept="application/pdf,image/*" multiple>
       <button class="btn" id="extract">자동 추출</button>
       <div id="exstatus" class="muted"></div>
@@ -254,6 +327,8 @@ async function runExtract() {
   const st = $('#exstatus');
   if (!files.length) { st.textContent = '파일을 먼저 골라 주세요.'; return; }
   collectForm();
+  const s = store.settings(); const p = getProvider(s.provider);
+  if (s.keys[p.id] && !(await confirmTrainingRisk(p, s.keys[p.id]))) { st.textContent = '추출을 취소했습니다.'; return; }
   const btn = $('#extract'); btn.disabled = true;
   try {
     const all = items();
@@ -332,7 +407,7 @@ function openItem(id) {
     <p class="muted">${esc(it.category)} · ${esc(it.unit)} · 참고 ${esc(rangeText(it) || '없음')} · ${DIR[it.better]}</p>
     ${sparkline(it, pts)}
     <table class="mini"><tr><th>날짜</th><th>종류</th><th>값</th><th>변화</th></tr>
-    ${pts.reverse().map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.type)}</td><td class="v ${p.change || ''} ${p.flag ? 'flag' : ''}"><span class="num">${esc(p.value)}</span> ${flagPill(p.flag)}</td><td>${{ better: '좋아짐', worse: '나빠짐', same: '비슷함' }[p.change] || '첫 측정'}</td></tr>`).join('')}</table>
+    ${pts.reverse().map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.type)}</td><td class="v ${p.change || ''} ${p.flag ? 'flag' : ''}"><span class="num">${esc(p.value)}</span> ${flagPill(p.flag)}</td><td>${CHANGE_LABEL[p.change] || '첫 측정'}</td></tr>`).join('')}</table>
     <label class="block">검색 태그 (쉼표로 구분) <input id="tagEdit" value="${esc((it.tags || []).join(', '))}"></label>
     <div class="actions"><button class="btn primary" id="saveTags">태그 저장</button><button class="btn ghost" data-close>닫기</button></div>`);
   $('#saveTags').onclick = () => {
@@ -364,7 +439,9 @@ function viewSettings() {
     </div>
     <div class="card" id="ai-card">${aiSettingsHTML(s, s.provider)}</div>
     <div class="card"><h3>안내</h3>
-      <p class="muted">색은 직전 측정값과 비교한 변화이며 의학적 판단이 아닙니다. 해석은 의료진과 상담하세요. 참고범위는 검진 기관마다 다를 수 있습니다.</p>
+      <ul class="muted">${CONSENT_POINTS.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+      <p class="muted">참고범위는 검진 기관마다 다를 수 있습니다. ${esc(PRIVATE_LINE)}</p>
+      <div class="actions"><button class="btn small ghost" data-go="start">처음 쓰는 방법</button></div>
       <p class="muted">앱 버전 ${APP_VERSION}</p>
     </div>
   </section>`;
@@ -383,7 +460,8 @@ function aiSettingsHTML(s, pid) {
       </select></label>
       <label class="block">API 키 <input type="password" id="apiKey" value="${esc(s.keys[p.id] || '')}" placeholder="${esc(p.keyHint)}" autocomplete="off"></label>
       ${p.notice ? `<p class="muted">${esc(p.notice)}</p>` : ''}
-      <p class="muted">키 발급: <a href="${esc(p.keyPage)}" target="_blank" rel="noopener noreferrer">${esc(p.keyPage)}</a></p>
+      <div class="actions"><button class="btn small ghost" data-guide="${esc(p.id)}">키 발급 방법</button> <button class="btn small ghost" id="checkKey">연결 확인</button></div>
+      <p id="checkStatus" class="muted" aria-live="polite"></p>
       <label class="block">모델 <select id="model">
         ${p.models.map(m => `<option value="${esc(m.id)}" ${m.id === model ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
         <option value="${CUSTOM_MODEL}" ${known ? '' : 'selected'}>직접 입력…</option>
@@ -398,12 +476,26 @@ function bindAiSettings() {
   const pid = () => $('#provider').value;
   $('#provider').onchange = () => { card.innerHTML = aiSettingsHTML(store.settings(), pid()); bindAiSettings(); };
   $('#model').onchange = () => { $('#customModelRow').hidden = $('#model').value !== CUSTOM_MODEL; };
+  $('#checkKey').onclick = async () => {
+    const p = getProvider(pid());
+    const key = $('#apiKey').value.trim();
+    const model = $('#model').value === CUSTOM_MODEL ? $('#customModel').value.trim() : $('#model').value;
+    const st = $('#checkStatus');
+    if (!key) { st.textContent = 'API 키를 먼저 넣어 주세요.'; return; }
+    st.textContent = '확인하는 중…';
+    try {
+      await p.check({ apiKey: key, model });
+      st.textContent = `키와 모델(${model})을 확인했습니다. 잔액이나 결제 문제는 실제 추출할 때 알 수 있습니다. 저장을 눌러 주세요.`;
+    } catch (e) {
+      st.textContent = e instanceof TypeError ? `${p.host}에 연결하지 못했습니다. 인터넷 연결을 확인하거나, 회사망이라면 이 주소가 막혀 있는지 확인해 주세요.` : e.message;
+    }
+  };
   $('#saveSettings').onclick = () => {
     const s = store.settings();
     const id = pid();
     const model = $('#model').value === CUSTOM_MODEL ? $('#customModel').value.trim() : $('#model').value;
     if (!model) { alert('모델 이름을 넣어 주세요.'); return; }
-    store.saveSettings({ provider: id, keys: { ...s.keys, [id]: $('#apiKey').value.trim() }, models: { ...s.models, [id]: model } });
+    store.saveSettings({ ...s, provider: id, keys: { ...s.keys, [id]: $('#apiKey').value.trim() }, models: { ...s.models, [id]: model } });
     toast('설정을 저장했습니다.');
   };
 }
@@ -421,24 +513,43 @@ function download(name, text) {
 }
 
 // ---------- 공통 ----------
-function modal(html) {
+let onModalClose = null;
+function modal(html, onClose = null) {
   closeModal();
   const m = document.createElement('div');
   m.className = 'modal'; m.innerHTML = `<div class="sheet">${html}</div>`;
   m.addEventListener('click', e => { if (e.target === m || e.target.hasAttribute('data-close')) closeModal(); });
   document.body.appendChild(m);
+  onModalClose = onClose;
 }
-function closeModal() { document.querySelector('.modal')?.remove(); }
+// quiet: 버튼으로 이미 답을 받은 경우 닫힘 콜백을 부르지 않는다
+function closeModal(quiet = false) {
+  const m = document.querySelector('.modal'); if (!m) return;
+  m.remove();
+  const cb = onModalClose; onModalClose = null;
+  if (cb && !quiet) cb();
+}
 function toast(t) {
   const el = document.createElement('div'); el.className = 'toast'; el.textContent = t;
   document.body.appendChild(el); setTimeout(() => el.remove(), 2200);
 }
 
-const VIEWS = { table: viewTable, search: viewSearch, findings: viewFindings, input: viewInput, settings: viewSettings };
+const VIEWS = { table: viewTable, search: viewSearch, findings: viewFindings, input: viewInput, settings: viewSettings, start: viewStart };
 
 function render() {
+  const ok = consentValid(store.consent());
+  document.querySelector('nav').hidden = !ok;
+  if (!ok) {
+    $('#main').innerHTML = consentHTML();
+    $('#consentOk').onclick = () => {
+      store.saveConsent({ version: CONSENT_VERSION, at: new Date().toISOString().slice(0, 10) });
+      state.view = store.records().length ? 'table' : 'start'; render(); window.scrollTo(0, 0);
+    };
+    return;
+  }
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
-  $('#main').innerHTML = VIEWS[state.view]();
+  const banner = env().iosSafariTab ? '<div class="banner">아이폰·아이패드: 사파리 탭에서 넣은 데이터는 홈 화면 앱에서 보이지 않습니다. 먼저 공유 → "홈 화면에 추가"를 한 뒤 그 앱에서 시작하세요.</div>' : '';
+  $('#main').innerHTML = banner + VIEWS[state.view]();
   bind();
 }
 
@@ -452,8 +563,9 @@ function renderResultsOnly() {
 function bind() {
   const main = $('#main');
   main.onclick = e => {
-    const t = e.target.closest('[data-cat],[data-filter],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel]');
+    const t = e.target.closest('[data-cat],[data-filter],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel],[data-guide]');
     if (!t) return;
+    if (t.dataset.guide) { modal(guideHTML(getProvider(t.dataset.guide))); return; }
     if (t.dataset.cat) { state.category = t.dataset.cat; render(); }
     else if (t.dataset.filter) { state.filter = t.dataset.filter; render(); }
     else if (t.dataset.item) openItem(t.dataset.item);
@@ -464,6 +576,10 @@ function bind() {
     else if (t.dataset.xadd !== undefined) addExtraAsItem(+t.dataset.xadd);
     else if (t.dataset.xdel !== undefined) { collectForm(); state.editing.extras.splice(+t.dataset.xdel, 1); render(); }
   };
+  const ss = $('#startSex');
+  if (ss) ss.onchange = () => { store.saveProfile({ sex: ss.value }); toast('성별 기준을 저장했습니다.'); render(); };
+  const ia = $('#installApp');
+  if (ia) ia.onclick = async () => { installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; render(); };
   const box = $('.oor-box');
   if (box) box.ontoggle = () => { state.oorOpen = box.open; };
   // 최신 측정이 오른쪽 끝에 있으므로 좁은 화면에서는 끝으로 스크롤
@@ -508,7 +624,7 @@ document.querySelector('nav').onclick = e => {
 };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-const APP_VERSION = 'v6 (2026-12-02)';
+const APP_VERSION = 'v7 (2026-12-02)';
 // 표를 화면 높이에 맞추려고 상단 머리 높이를 CSS 변수로 넘긴다.
 const setHeadH = () => document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
 setHeadH();

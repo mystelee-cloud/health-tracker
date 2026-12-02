@@ -1,6 +1,6 @@
 // 앱 화면 파일만 캐시해서 오프라인에서도 열리게 한다. 검진 데이터는 캐시하지 않는다(localStorage에만 있음).
-const CACHE = 'health-tracker-v6';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './items.js', './logic.js', './store.js', './extract.js', './providers/index.js', './providers/anthropic.js', './providers/openai.js', './providers/gemini.js','./manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
+const CACHE = 'health-tracker-v7';
+const SHELL = ['./', './index.html', './styles.css', './app.js', './items.js', './logic.js', './store.js', './extract.js', './start.js', './providers/index.js', './providers/anthropic.js', './providers/openai.js', './providers/gemini.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));

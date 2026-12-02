@@ -12,6 +12,11 @@ const provider = {
   keyHint: 'AIza...',
   keyPage: 'https://aistudio.google.com/apikey',
   notice: '주의: 결제를 등록하지 않은 무료 등급에서는 보낸 결과지가 Google 제품 개선에 쓰이고 사람이 검토할 수 있습니다. 결제를 등록한 유료 등급에서는 개선에 쓰지 않는다고 밝히고 있습니다.',
+  // 무료 등급에서는 보낸 내용이 제품 개선에 쓰일 수 있다 → 처음 추출할 때 경고 창을 띄운다
+  trainingRisk: '결제를 등록하지 않은 무료 등급 키라면, 보내는 결과지가 Google 제품 개선에 쓰이고 사람이 직접 볼 수 있습니다. 건강검진 결과는 민감한 정보입니다. 결제를 등록한 유료 등급 키를 쓰거나 다른 AI 서비스를 고르는 것을 권합니다.',
+  guide: {
+    billing: '결제 없이 무료 등급으로 쓸 수 있지만, 무료 등급은 보낸 결과지가 Google 제품 개선에 쓰입니다. Gemini 4 Carbon은 무료 등급이 없어 결제 등록이 필요합니다.'
+  },
   models: [
     { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (기본, 정확도 우선, 유료 등급만)' },
     { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (더 저렴, 무료 등급 가능)' }
@@ -56,6 +61,11 @@ const provider = {
     }
     if (!res.ok) throw new Error(this.explainError(res.status, json, model));
     return this.parseResponse(json);
+  },
+
+  async check({ apiKey, model }) {
+    const res = await fetch(API_BASE + encodeURIComponent(model), { headers: { 'x-goog-api-key': apiKey } });
+    if (!res.ok) throw new Error(this.explainError(res.status, await res.json().catch(() => ({})), model));
   },
 
   isKeyError(status, body) {

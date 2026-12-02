@@ -221,3 +221,21 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14.5px; font-var
 .mini th, .mini td { padding: 7px 6px; border-bottom: 1px solid var(--line-soft); text-align: left; }
 .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 18px; border-radius: 20px; z-index: 30; font-size: 14.5px; }
 @media (prefers-reduced-motion: no-preference) { .seg, .chip, nav button { transition: background-color .15s, color .15s; } }
+
+/* ---------- 처음 시작·안내 ---------- */
+.consent { max-width: 640px; margin: 24px auto; padding: 20px 22px; }
+.consent h2 { margin-top: 0; font-size: 21px; }
+.consent ol { padding-left: 1.3em; }
+.consent li { margin: 10px 0; }
+.start .steps { list-style: none; padding: 0; margin: 0; counter-reset: st; }
+.start .steps > li { border-top: 1px solid var(--line-soft); padding: 12px 0; }
+.start .steps > li:first-child { border-top: 0; }
+.st-h { display: flex; align-items: center; gap: 10px; }
+.st-mark { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-size: 14px; flex: none; color: var(--accent-ink); }
+.steps > li.done .st-mark { background: var(--accent); border-color: var(--accent); }
+.steps > li.done .st-b { opacity: .75; }
+.st-b { margin-left: 34px; }
+.st-b p { margin: 6px 0; }
+.banner { background: var(--flag-bg); border-left: 4px solid var(--flag-line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-weight: 600; }
+.warn { background: var(--worse-bg); color: var(--ink); border-left: 4px solid var(--worse); border-radius: 8px; padding: 10px 12px; }
+.sheet code { background: var(--same-bg); padding: 0 5px; border-radius: 4px; }

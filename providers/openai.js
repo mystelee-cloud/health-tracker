@@ -16,6 +16,9 @@ const provider = {
   keyHint: 'sk-...',
   keyPage: 'https://platform.openai.com/api-keys',
   notice: 'OpenAI는 API로 보낸 데이터를 기본적으로 모델 학습에 쓰지 않는다고 밝히고 있습니다(남용 감시용 기록은 최대 30일 보관).',
+  guide: {
+    billing: '사용하려면 결제 등록과 크레딧 충전이 필요할 수 있습니다. 크레딧이 없으면 추출할 때 잔액 부족 오류가 납니다.'
+  },
   models: [
     { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra (기본, 정확도 우선)' },
     { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (더 저렴)' }
@@ -57,6 +60,11 @@ const provider = {
     }
     if (!res.ok) throw new Error(this.explainError(res.status, json, model));
     return this.parseResponse(json);
+  },
+
+  async check({ apiKey, model }) {
+    const res = await fetch('https://api.openai.com/v1/models/' + encodeURIComponent(model), { headers: { authorization: `Bearer ${apiKey}` } });
+    if (!res.ok) throw new Error(this.explainError(res.status, await res.json().catch(() => ({})), model));
   },
 
   isModelError(status, body) {
