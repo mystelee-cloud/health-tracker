@@ -8,6 +8,7 @@ import { CONSENT_VERSION, CONSENT_POINTS, consentValid, detectEnv, installSteps,
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TYPES = ['정기검진', '중간 혈액검사', '인바디', '기타'];
+const TYPE_HINT = { '정기검진': '검진센터의 종합·일반 건강검진', '중간 혈액검사': '병원·의원에서 따로 받은 혈액·소변 검사', '인바디': '체성분 측정 결과', '기타': '그 밖의 검사' };
 const QUICK = ['간', '통풍', '콜레스테롤', '당뇨', '신장', '혈압', '비만', '심장', '갑상선', '암'];
 
 const state = { view: 'table', category: '전체', filter: 'all', oorOpen: !window.matchMedia('(max-width: 640px)').matches, query: '', editing: null };
@@ -305,7 +306,7 @@ function viewFindings() {
 
 // ---------- 입력 ----------
 function blankRecord() {
-  return { id: '', date: new Date().toISOString().slice(0, 10), type: '중간 혈액검사', place: '', note: '', values: {}, refs: {}, findings: [], extras: [] };
+  return { id: '', date: new Date().toISOString().slice(0, 10), type: '', place: '', note: '', values: {}, refs: {}, findings: [], extras: [] };
 }
 
 function viewInput() {
@@ -315,7 +316,7 @@ function viewInput() {
   const groups = [...new Set(all.map(i => i.category))].map(cat => {
     const its = all.filter(i => i.category === cat);
     const n = its.filter(i => filled.has(i.id)).length;
-    return `<details ${n ? 'open' : ''}><summary>${esc(cat)} <span class="count">${n}/${its.length}</span></summary>
+    return `<details ${n || (r.type === '인바디' && cat === '인바디') ? 'open' : ''}><summary>${esc(cat)} <span class="count">${n}/${its.length}</span></summary>
       <div class="fields">${its.map(i => { const ji = withRef(i, r.refs?.[i.id], sex()); return `<label class="field ${outOfRange(ji, r.values[i.id]) ? 'flag' : ''}"><span>${esc(i.name)}<small>${esc(i.unit)} ${esc(ji.fromReport ? '결과지 ' + ji.refText : rangeText(i))}</small></span>
         <input data-val="${esc(i.id)}" value="${esc(r.values[i.id] ?? '')}" ${i.better === 'qual' ? 'placeholder="음성/양성 등"' : 'inputmode="decimal"'}></label>`; }).join('')}</div></details>`;
   }).join('');
@@ -326,17 +327,21 @@ function viewInput() {
   return `<section>
     <h2>${r.id ? '결과 수정' : '새 결과 입력'}</h2>
     <div class="card">
-      <h3>1. 결과지에서 자동 추출 <span class="muted">(선택)</span></h3>
+      <h3>1. 검사 종류</h3>
+      <div class="types">${TYPES.map(t => `<button class="type-btn ${t === r.type ? 'on' : ''}" data-type="${esc(t)}" aria-pressed="${t === r.type}"><b>${esc(t)}</b><small>${esc(TYPE_HINT[t] || '')}</small></button>`).join('')}</div>
+      ${r.type ? '' : '<p class="muted">먼저 검사 종류를 골라 주세요. 결과표의 열 이름에 이 종류가 표시됩니다.</p>'}
+    </div>
+    <div class="card">
+      <h3>2. 결과지에서 자동 추출 <span class="muted">(선택)</span></h3>
       <p class="muted">PDF나 사진을 여러 장 고를 수 있습니다. 추출하는 동안에만 파일이 ${esc(getProvider(store.settings().provider).label)} 서버(${esc(getProvider(store.settings().provider).host)})로 전송되고, 저장은 이 기기에만 됩니다.${getProvider(store.settings().provider).trainingRisk ? ' <b>무료 등급 키라면 결과지가 서비스 개선에 쓰일 수 있습니다.</b>' : ''}</p>
       <input type="file" id="files" accept="application/pdf,image/*" multiple>
       <button class="btn" id="extract">자동 추출</button>
       <div id="exstatus" class="muted"></div>
     </div>
     <div class="card">
-      <h3>2. 확인하고 고치기</h3>
+      <h3>3. 확인하고 고치기</h3>
       <div class="row">
         <label>날짜 <input type="date" id="f-date" value="${esc(r.date)}"></label>
-        <label>종류 <select id="f-type">${TYPES.map(t => `<option ${t === r.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label>기관 <input id="f-place" value="${esc(r.place)}"></label>
       </div>
       <label class="block">메모 <input id="f-note" value="${esc(r.note)}"></label>
@@ -364,7 +369,7 @@ function findingRow(f, i) {
 
 function collectForm() {
   const r = state.editing;
-  r.date = $('#f-date').value; r.type = $('#f-type').value;
+  r.date = $('#f-date').value;
   r.place = $('#f-place').value.trim(); r.note = $('#f-note').value.trim();
   document.querySelectorAll('[data-val]').forEach(inp => {
     const v = inp.value.trim();
@@ -387,8 +392,13 @@ async function runExtract() {
   try {
     const all = items();
     const res = await extractFromFiles(files, all, store.settings(), msg => { st.textContent = msg; });
-    const r = state.editing;
-    if (res.exam_date && /^\d{4}-\d{2}-\d{2}$/.test(res.exam_date)) r.date = res.exam_date;
+    let r = state.editing;
+    if (r.id && res.exam_date && res.exam_date !== r.date) {
+      const ans = await askDateConflict(res.exam_date, r.date);
+      if (ans === 'cancel') { st.textContent = '추출 결과를 넣지 않았습니다. 이 기록은 그대로입니다.'; btn.disabled = false; return; }
+      if (ans === 'new') { r = state.editing = { ...blankRecord(), type: r.type }; }
+    }
+    if (res.exam_date) r.date = res.exam_date;
     if (res.place && !r.place) r.place = res.place;
     const ids = new Set(all.map(i => i.id));
     let matched = 0;
@@ -407,6 +417,19 @@ async function runExtract() {
   } catch (e) {
     st.textContent = e.message; btn.disabled = false;
   }
+}
+
+// 수정 중인 기록과 다른 날짜의 결과지를 추출했을 때: 'new' | 'replace' | 'cancel'
+function askDateConflict(found, current) {
+  return new Promise(resolve => {
+    modal(`<h2>다른 날짜의 결과지입니다</h2>
+      <p>결과지 날짜는 <b>${esc(found)}</b>이고, 지금 고치고 있는 기록은 <b>${esc(current)}</b>입니다.</p>
+      <p class="muted">이 기록에 넣으면 날짜와 같은 항목의 값이 결과지 내용으로 바뀝니다.</p>
+      <div class="actions"><button class="btn primary" data-dc="new">새 기록으로 넣기</button>
+      <button class="btn" data-dc="replace">이 기록을 바꾸기</button>
+      <button class="btn ghost" data-dc="cancel">취소</button></div>`, () => resolve('cancel'));
+    document.querySelectorAll('[data-dc]').forEach(b => b.onclick = () => { closeModal(true); resolve(b.dataset.dc); });
+  });
 }
 
 function addExtraAsItem(idx) {
@@ -429,9 +452,14 @@ function addExtraAsItem(idx) {
 function saveRecord() {
   collectForm();
   const r = state.editing;
+  if (!r.type) { alert('검사 종류를 골라 주세요.'); window.scrollTo(0, 0); return; }
   if (!r.date) { alert('날짜를 넣어 주세요.'); return; }
   if (!Object.keys(r.values).length && !r.findings.length) { alert('저장할 값이 없습니다.'); return; }
-  if (!r.id) r.id = `rec-${r.date}-${Date.now().toString(36)}`;
+  if (!r.id) {
+    const same = store.records().filter(x => x.date === r.date && !isSample(x));
+    if (same.length && !confirm(`${r.date}에 이미 기록이 있습니다(${same.map(x => x.type).join(', ')}).\n같은 결과지를 두 번 넣은 것이 아니라면 [확인]을 눌러 따로 저장하세요. 그 기록을 고치려면 [취소]를 누른 뒤 결과표에서 날짜를 눌러 여세요.`)) return;
+    r.id = `rec-${r.date}-${Date.now().toString(36)}`;
+  }
   const { extras, ...rec } = r;
   store.upsertRecord(rec);
   state.editing = null; state.view = 'table'; render();
@@ -619,10 +647,11 @@ function renderResultsOnly() {
 function bind() {
   const main = $('#main');
   main.onclick = e => {
-    const t = e.target.closest('[data-cat],[data-filter],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel],[data-guide],[data-privacy]');
+    const t = e.target.closest('[data-cat],[data-filter],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel],[data-guide],[data-privacy],[data-type]');
     if (!t) return;
     if (t.dataset.guide) { modal(guideHTML(getProvider(t.dataset.guide))); return; }
     if (t.hasAttribute('data-privacy')) { modal(privacyHTML()); return; }
+    if (t.dataset.type) { collectForm(); state.editing.type = t.dataset.type; render(); return; }
     if (t.dataset.cat) { state.category = t.dataset.cat; render(); }
     else if (t.dataset.filter) { state.filter = t.dataset.filter; render(); }
     else if (t.dataset.item) openItem(t.dataset.item);
@@ -690,7 +719,7 @@ document.querySelector('nav').onclick = e => {
 };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-const APP_VERSION = 'v7 (2026-12-02)';
+const APP_VERSION = 'v8 (2026-12-02)';
 // 표를 화면 높이에 맞추려고 상단 머리 높이를 CSS 변수로 넘긴다.
 const setHeadH = () => document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
 setHeadH();
