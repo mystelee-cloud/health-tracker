@@ -1,0 +1,420 @@
+import { CATEGORIES } from './items.js';
+import { buildItems, annotate, sortRecords, searchItems, searchFindings, findingTags, outOfRange, toNumber } from './logic.js';
+import { store } from './store.js';
+import { extractFromFiles } from './extract.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const TYPES = ['정기검진', '중간 혈액검사', '인바디', '기타'];
+const QUICK = ['간', '통풍', '콜레스테롤', '당뇨', '신장', '혈압', '비만', '심장', '갑상선', '암'];
+
+const state = { view: 'table', category: '전체', onlyFlagged: false, query: '', editing: null };
+
+function items() { return buildItems(store.customItems(), store.overrides()); }
+
+function rangeText(it) {
+  if (it.refText) return it.refText;
+  if (it.better === 'qual') return it.normal ? `정상: ${it.normal}` : '';
+  if (it.min !== undefined && it.max !== undefined) return `${it.min}~${it.max}`;
+  if (it.max !== undefined) return `${it.max} 이하`;
+  if (it.min !== undefined) return `${it.min} 이상`;
+  return '';
+}
+const DIR = { lower: '낮을수록 좋음', higher: '높을수록 좋음', range: '참고범위 안이 좋음', qual: '정상값이 좋음', none: '비교 안 함' };
+
+function cellHTML(it, cell) {
+  if (!cell) return '<td class="empty">–</td>';
+  const cls = ['v', cell.change || 'first', cell.flag ? 'flag' : ''].join(' ');
+  let arrow = '';
+  const n = toNumber(cell.value), p = toNumber(cell.prev);
+  if (cell.change && cell.change !== 'same' && n !== null && p !== null) arrow = n > p ? '▲' : '▼';
+  else if (cell.change && cell.change !== 'same') arrow = cell.change === 'better' ? '↑' : '↓';
+  const flagMark = cell.flag === 'high' ? ' <span class="fm">H</span>' : cell.flag === 'low' ? ' <span class="fm">L</span>' : cell.flag ? ' <span class="fm">!</span>' : '';
+  const title = cell.prev !== null && cell.prev !== undefined ? `직전 ${cell.prev}` : '첫 측정';
+  return `<td class="${cls}" title="${esc(title)}"><span class="num">${esc(cell.value)}</span>${arrow ? `<span class="ar">${arrow}</span>` : ''}${flagMark}</td>`;
+}
+
+function tableHTML(list, records) {
+  if (!records.length) return emptyHTML();
+  const { sorted, cells } = annotate(list, records);
+  const years = [];
+  sorted.forEach(r => {
+    const y = r.date.slice(0, 4);
+    const last = years[years.length - 1];
+    if (last && last.y === y) last.n++; else years.push({ y, n: 1 });
+  });
+  const rows = list.map(it => {
+    const cs = cells[it.id];
+    if (!cs.some(Boolean)) return '';
+    const latest = [...cs].reverse().find(Boolean);
+    if (state.onlyFlagged && !(latest && (latest.flag || latest.change === 'worse'))) return '';
+    return `<tr><th class="item" data-item="${esc(it.id)}"><span class="nm">${esc(it.name)}</span><span class="meta">${esc(it.unit)}${it.unit && rangeText(it) ? ' · ' : ''}${esc(rangeText(it))}</span></th>${cs.map(c => cellHTML(it, c)).join('')}</tr>`;
+  }).filter(Boolean);
+  if (!rows.length) return '<p class="muted pad">조건에 맞는 항목이 없습니다.</p>';
+  return `<div class="tablewrap"><table class="grid">
+    <thead>
+      <tr><th class="corner" rowspan="2">항목</th>${years.map(y => `<th class="year" colspan="${y.n}">${y.y}년</th>`).join('')}</tr>
+      <tr>${sorted.map(r => `<th class="rec" data-rec="${esc(r.id)}" title="눌러서 수정"><span>${esc(r.date.slice(5).replace('-', '.'))}</span><small>${esc(r.type)}</small></th>`).join('')}</tr>
+    </thead>
+    <tbody>${rows.join('')}</tbody></table></div>`;
+}
+
+function emptyHTML() {
+  return `<div class="empty-state">
+    <p>아직 저장된 결과가 없습니다.</p>
+    <p class="muted">설정 탭에서 초기 데이터 파일(seed-2025-2026.json)을 가져오거나, 입력 탭에서 새 결과를 넣어 주세요.</p>
+    <button class="btn" data-go="settings">설정으로 가기</button> <button class="btn ghost" data-go="input">새 결과 입력</button>
+  </div>`;
+}
+
+const LEGEND = `<div class="legend">
+  <span><i class="sw better"></i>좋아짐</span><span><i class="sw worse"></i>나빠짐</span><span><i class="sw same"></i>변화 거의 없음(2% 미만)</span>
+  <span><b class="fm">H</b>/<b class="fm">L</b>/<b class="fm">!</b> 참고범위 밖(굵게)</span><span class="muted">비교 대상: 직전 측정값</span></div>`;
+
+function viewTable() {
+  const all = items();
+  const recs = store.records();
+  const list = state.category === '전체' ? all : all.filter(i => i.category === state.category);
+  const cats = ['전체', ...CATEGORIES, ...new Set(all.filter(i => !CATEGORIES.includes(i.category)).map(i => i.category))];
+  return `<section>
+    <div class="chips">${cats.map(c => `<button class="chip ${c === state.category ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <label class="toggle"><input type="checkbox" id="onlyFlagged" ${state.onlyFlagged ? 'checked' : ''}> 최근값이 범위 밖이거나 나빠진 항목만</label>
+    ${LEGEND}
+    ${tableHTML(list, recs)}
+  </section>`;
+}
+
+function findingsListHTML(pairs) {
+  if (!pairs.length) return '';
+  return `<ul class="findings">${pairs.map(({ record, finding }) => `
+    <li class="${finding.abnormal ? 'abn' : ''}"><div class="fh"><b>${esc(finding.exam)}</b><span class="muted">${esc(record.date)} · ${esc(record.type)}</span></div>
+    <div>${esc(finding.text)}</div>
+    <div class="tags">${findingTags(finding).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div></li>`).join('')}</ul>`;
+}
+
+function viewSearch() {
+  const q = state.query;
+  let body = '<p class="muted">장기나 질환 이름, 검사 이름으로 찾을 수 있습니다. 여러 단어를 쓰면 모두 해당하는 것만 나옵니다.</p>';
+  if (q.trim()) {
+    const recs = store.records();
+    const its = searchItems(items(), q);
+    const fs = searchFindings(recs, q);
+    body = `<h3>검사 수치 <span class="count">${its.length}</span></h3>
+      ${its.length ? LEGEND + tableHTML(its, recs) : '<p class="muted">맞는 검사 항목이 없습니다.</p>'}
+      <h3>소견 <span class="count">${fs.length}</span></h3>
+      ${fs.length ? findingsListHTML(fs) : '<p class="muted">맞는 소견이 없습니다.</p>'}`;
+  }
+  return `<section>
+    <div class="searchbar"><input id="q" type="search" placeholder="예: 간, 통풍, 콜레스테롤, GGT" value="${esc(q)}" autocomplete="off"></div>
+    <div class="chips">${QUICK.map(w => `<button class="chip ${w === q ? 'on' : ''}" data-q="${esc(w)}">${esc(w)}</button>`).join('')}</div>
+    <div id="results">${body}</div>
+  </section>`;
+}
+
+function viewFindings() {
+  const recs = sortRecords(store.records()).reverse();
+  if (!recs.length) return emptyHTML();
+  return `<section>${recs.map(r => `
+    <h3>${esc(r.date)} <span class="muted">${esc(r.type)}${r.place ? ' · ' + esc(r.place) : ''}</span></h3>
+    ${r.note ? `<p class="note">${esc(r.note)}</p>` : ''}
+    ${(r.findings || []).length ? findingsListHTML(r.findings.map(f => ({ record: r, finding: f }))) : '<p class="muted">소견 없음</p>'}`).join('')}
+  </section>`;
+}
+
+// ---------- 입력 ----------
+function blankRecord() {
+  return { id: '', date: new Date().toISOString().slice(0, 10), type: '중간 혈액검사', place: '', note: '', values: {}, findings: [], extras: [] };
+}
+
+function viewInput() {
+  const r = state.editing || (state.editing = blankRecord());
+  const all = items();
+  const filled = new Set(Object.keys(r.values).filter(k => r.values[k] !== ''));
+  const groups = [...new Set(all.map(i => i.category))].map(cat => {
+    const its = all.filter(i => i.category === cat);
+    const n = its.filter(i => filled.has(i.id)).length;
+    return `<details ${n ? 'open' : ''}><summary>${esc(cat)} <span class="count">${n}/${its.length}</span></summary>
+      <div class="fields">${its.map(i => `<label class="field ${outOfRange(i, r.values[i.id]) ? 'flag' : ''}"><span>${esc(i.name)}<small>${esc(i.unit)} ${esc(rangeText(i))}</small></span>
+        <input data-val="${esc(i.id)}" value="${esc(r.values[i.id] ?? '')}" ${i.better === 'qual' ? 'placeholder="음성/양성 등"' : 'inputmode="decimal"'}></label>`).join('')}</div></details>`;
+  }).join('');
+  const extras = (r.extras || []).map((x, idx) => `<div class="extra" data-extra="${idx}">
+      <b>${esc(x.name)}</b> <span>${esc(x.value)} ${esc(x.unit)}</span> <span class="muted">참고치 ${esc(x.ref || '-')}</span>
+      <select data-xdir="${idx}"><option value="lower">낮을수록 좋음</option><option value="higher">높을수록 좋음</option><option value="range">범위 안이 좋음</option><option value="qual">음성/정상이 좋음</option><option value="none">비교 안 함</option></select>
+      <button class="btn small" data-xadd="${idx}">새 항목으로 추가</button> <button class="btn small ghost" data-xdel="${idx}">버리기</button></div>`).join('');
+  return `<section>
+    <h2>${r.id ? '결과 수정' : '새 결과 입력'}</h2>
+    <div class="card">
+      <h3>1. 결과지에서 자동 추출 <span class="muted">(선택)</span></h3>
+      <p class="muted">PDF나 사진을 여러 장 고를 수 있습니다. 추출하는 동안에만 파일이 Claude API로 전송되고, 저장은 이 기기에만 됩니다.</p>
+      <input type="file" id="files" accept="application/pdf,image/*" multiple>
+      <button class="btn" id="extract">자동 추출</button>
+      <div id="exstatus" class="muted"></div>
+    </div>
+    <div class="card">
+      <h3>2. 확인하고 고치기</h3>
+      <div class="row">
+        <label>날짜 <input type="date" id="f-date" value="${esc(r.date)}"></label>
+        <label>종류 <select id="f-type">${TYPES.map(t => `<option ${t === r.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>기관 <input id="f-place" value="${esc(r.place)}"></label>
+      </div>
+      <label class="block">메모 <input id="f-note" value="${esc(r.note)}"></label>
+      ${extras ? `<div class="extras"><h4>목록에 없는 검사</h4>${extras}</div>` : ''}
+      ${groups}
+      <h4>소견 (영상·내시경·종합 판정 등)</h4>
+      <div id="findings-edit">${(r.findings || []).map((f, i) => findingRow(f, i)).join('')}</div>
+      <button class="btn small ghost" id="addFinding">소견 추가</button>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="save">저장</button>
+      ${r.id ? '<button class="btn danger" id="delete">이 기록 삭제</button>' : ''}
+      <button class="btn ghost" id="cancel">취소</button>
+    </div>
+  </section>`;
+}
+
+function findingRow(f, i) {
+  return `<div class="frow" data-f="${i}">
+    <input placeholder="검사" data-fe="exam" value="${esc(f.exam)}">
+    <input placeholder="소견" data-fe="text" value="${esc(f.text)}" class="grow">
+    <label class="abn-l"><input type="checkbox" data-fe="abnormal" ${f.abnormal ? 'checked' : ''}> 이상</label>
+    <button class="btn small ghost" data-fdel="${i}">삭제</button></div>`;
+}
+
+function collectForm() {
+  const r = state.editing;
+  r.date = $('#f-date').value; r.type = $('#f-type').value;
+  r.place = $('#f-place').value.trim(); r.note = $('#f-note').value.trim();
+  document.querySelectorAll('[data-val]').forEach(inp => {
+    const v = inp.value.trim();
+    if (v === '') delete r.values[inp.dataset.val];
+    else { const n = toNumber(v); r.values[inp.dataset.val] = n !== null && /^-?[\d.,]+$/.test(v) ? n : v; }
+  });
+  r.findings = [...document.querySelectorAll('.frow')].map(row => ({
+    exam: $('[data-fe=exam]', row).value.trim(), text: $('[data-fe=text]', row).value.trim(), abnormal: $('[data-fe=abnormal]', row).checked
+  })).filter(f => f.exam || f.text);
+}
+
+async function runExtract() {
+  const files = [...$('#files').files];
+  const st = $('#exstatus');
+  if (!files.length) { st.textContent = '파일을 먼저 골라 주세요.'; return; }
+  collectForm();
+  const btn = $('#extract'); btn.disabled = true;
+  try {
+    const all = items();
+    const res = await extractFromFiles(files, all, store.settings(), msg => { st.textContent = msg; });
+    const r = state.editing;
+    if (res.exam_date && /^\d{4}-\d{2}-\d{2}$/.test(res.exam_date)) r.date = res.exam_date;
+    if (res.place && !r.place) r.place = res.place;
+    const ids = new Set(all.map(i => i.id));
+    let matched = 0;
+    r.extras = r.extras || [];
+    for (const v of res.values || []) {
+      if (v.item_id && ids.has(v.item_id)) {
+        const n = toNumber(v.value);
+        r.values[v.item_id] = n !== null && /^-?[\d.,]+$/.test(String(v.value).trim()) ? n : v.value; matched++;
+      } else if (v.name && v.value) r.extras.push(v);
+    }
+    r.findings = [...(r.findings || []), ...(res.findings || [])];
+    render();
+    $('#exstatus').textContent = `추출 완료: 항목 ${matched}개, 목록에 없는 검사 ${r.extras.length}개, 소견 ${(res.findings || []).length}개. 값을 확인한 뒤 저장하세요.${res.truncated ? ' (결과가 길어 일부가 잘렸을 수 있습니다)' : ''}`;
+  } catch (e) {
+    st.textContent = e.message; btn.disabled = false;
+  }
+}
+
+function parseRef(ref) {
+  const m = String(ref || '').match(/(-?\d+(?:\.\d+)?)\s*[~\-–]\s*(-?\d+(?:\.\d+)?)/);
+  return m ? { min: parseFloat(m[1]), max: parseFloat(m[2]) } : {};
+}
+
+function addExtraAsItem(idx) {
+  collectForm();
+  const r = state.editing; const x = r.extras[idx];
+  const dir = document.querySelector(`[data-xdir="${idx}"]`).value;
+  const id = 'c_' + x.name.toLowerCase().replace(/[^\w가-힣]+/g, '_').slice(0, 40);
+  const cis = store.customItems();
+  if (!cis.some(c => c.id === id) && !items().some(i => i.id === id)) {
+    cis.push({ id, name: x.name, category: '사용자 추가', unit: x.unit || '', better: dir, ...parseRef(x.ref), tags: [] });
+    store.saveCustomItems(cis);
+  }
+  const n = toNumber(x.value);
+  r.values[id] = n !== null ? n : x.value;
+  r.extras.splice(idx, 1);
+  render();
+}
+
+function saveRecord() {
+  collectForm();
+  const r = state.editing;
+  if (!r.date) { alert('날짜를 넣어 주세요.'); return; }
+  if (!Object.keys(r.values).length && !r.findings.length) { alert('저장할 값이 없습니다.'); return; }
+  if (!r.id) r.id = `rec-${r.date}-${Date.now().toString(36)}`;
+  const { extras, ...rec } = r;
+  store.upsertRecord(rec);
+  state.editing = null; state.view = 'table'; render();
+  toast('저장했습니다.');
+}
+
+// ---------- 항목 상세 ----------
+function sparkline(it, points) {
+  const nums = points.map(p => ({ ...p, n: toNumber(p.value) })).filter(p => p.n !== null);
+  if (nums.length < 2) return '';
+  const W = 300, H = 90, P = 14;
+  const vals = nums.map(p => p.n).concat([it.min, it.max].filter(v => v !== undefined));
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const x = i => P + (i * (W - 2 * P)) / (nums.length - 1);
+  const y = v => H - P - ((v - lo) / span) * (H - 2 * P);
+  const band = it.min !== undefined && it.max !== undefined ? `<rect x="0" y="${y(it.max)}" width="${W}" height="${Math.max(1, y(it.min) - y(it.max))}" class="band"/>` : '';
+  return `<svg viewBox="0 0 ${W} ${H}" class="spark" role="img" aria-label="${esc(it.name)} 추이">${band}
+    <polyline points="${nums.map((p, i) => `${x(i)},${y(p.n)}`).join(' ')}" class="line"/>
+    ${nums.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.n)}" r="3.5" class="dot ${p.change || ''}"/><text x="${x(i)}" y="${y(p.n) - 7}" text-anchor="middle">${p.n}</text>`).join('')}</svg>`;
+}
+
+function openItem(id) {
+  const it = items().find(i => i.id === id);
+  const { sorted, cells } = annotate([it], store.records());
+  const pts = sorted.map((r, i) => cells[id][i] && { date: r.date, type: r.type, ...cells[id][i] }).filter(Boolean);
+  modal(`<h2>${esc(it.name)}</h2>
+    <p class="muted">${esc(it.category)} · ${esc(it.unit)} · 참고 ${esc(rangeText(it) || '없음')} · ${DIR[it.better]}</p>
+    ${sparkline(it, pts)}
+    <table class="mini"><tr><th>날짜</th><th>종류</th><th>값</th><th>변화</th></tr>
+    ${pts.reverse().map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.type)}</td><td class="v ${p.change || ''} ${p.flag ? 'flag' : ''}">${esc(p.value)}</td><td>${{ better: '좋아짐', worse: '나빠짐', same: '비슷함' }[p.change] || '첫 측정'}</td></tr>`).join('')}</table>
+    <label class="block">검색 태그 (쉼표로 구분) <input id="tagEdit" value="${esc((it.tags || []).join(', '))}"></label>
+    <div class="actions"><button class="btn primary" id="saveTags">태그 저장</button><button class="btn ghost" data-close>닫기</button></div>`);
+  $('#saveTags').onclick = () => {
+    const tags = $('#tagEdit').value.split(',').map(s => s.trim()).filter(Boolean);
+    const o = store.overrides(); o[id] = { ...(o[id] || {}), tags }; store.saveOverrides(o);
+    closeModal(); toast('태그를 저장했습니다.'); render();
+  };
+}
+
+// ---------- 설정 ----------
+function viewSettings() {
+  const s = store.settings();
+  const n = store.records().length;
+  return `<section>
+    <div class="card"><h3>데이터 (이 기기에만 저장됨)</h3>
+      <p>저장된 기록 <b>${n}</b>개. 다른 기기로 옮기려면 내보낸 파일을 가져오기 하세요.</p>
+      <div class="actions">
+        <button class="btn" id="export">내보내기(.json)</button>
+        <label class="btn ghost filebtn">가져오기<input type="file" id="import" accept="application/json,.json" hidden></label>
+        <button class="btn danger" id="clear">전체 삭제</button>
+      </div>
+      <p id="persist" class="muted"></p>
+    </div>
+    <div class="card"><h3>자동 추출 (Claude API)</h3>
+      <label class="block">API 키 <input type="password" id="apiKey" value="${esc(s.apiKey)}" placeholder="sk-ant-..." autocomplete="off"></label>
+      <label class="block">모델 <select id="model">
+        ${[['claude-opus-5-5', 'Claude Opus 5.5 (기본, 정확도 우선)'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5 (더 저렴)']].map(([v, l]) => `<option value="${v}" ${v === s.model ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      <button class="btn primary" id="saveSettings">저장</button>
+      <p class="muted">API 키는 이 기기 브라우저에만 저장되고 내보내기 파일에는 들어가지 않습니다. 추출할 때만 결과지 파일과 함께 api.anthropic.com으로 전송됩니다.</p>
+    </div>
+    <div class="card"><h3>안내</h3>
+      <p class="muted">색은 직전 측정값과 비교한 변화이며 의학적 판단이 아닙니다. 해석은 의료진과 상담하세요. 참고범위는 검진 기관마다 다를 수 있습니다.</p>
+    </div>
+  </section>`;
+}
+
+async function showPersist() {
+  const el = $('#persist'); if (!el || !navigator.storage?.persisted) return;
+  const p = await navigator.storage.persisted();
+  el.textContent = p ? '브라우저가 이 데이터를 자동으로 지우지 않도록 설정되어 있습니다.' : '브라우저 저장 공간이 부족하면 데이터가 지워질 수 있습니다. 가끔 내보내기로 백업해 두세요.';
+}
+
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ---------- 공통 ----------
+function modal(html) {
+  closeModal();
+  const m = document.createElement('div');
+  m.className = 'modal'; m.innerHTML = `<div class="sheet">${html}</div>`;
+  m.addEventListener('click', e => { if (e.target === m || e.target.hasAttribute('data-close')) closeModal(); });
+  document.body.appendChild(m);
+}
+function closeModal() { document.querySelector('.modal')?.remove(); }
+function toast(t) {
+  const el = document.createElement('div'); el.className = 'toast'; el.textContent = t;
+  document.body.appendChild(el); setTimeout(() => el.remove(), 2200);
+}
+
+const VIEWS = { table: viewTable, search: viewSearch, findings: viewFindings, input: viewInput, settings: viewSettings };
+
+function render() {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
+  $('#main').innerHTML = VIEWS[state.view]();
+  bind();
+}
+
+function renderResultsOnly() {
+  const html = viewSearch();
+  const tmp = document.createElement('div'); tmp.innerHTML = html;
+  $('#results').innerHTML = $('#results', tmp).innerHTML;
+  document.querySelectorAll('[data-q]').forEach(b => b.classList.toggle('on', b.dataset.q === state.query));
+}
+
+function bind() {
+  const main = $('#main');
+  main.onclick = e => {
+    const t = e.target.closest('[data-cat],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel]');
+    if (!t) return;
+    if (t.dataset.cat) { state.category = t.dataset.cat; render(); }
+    else if (t.dataset.item) openItem(t.dataset.item);
+    else if (t.dataset.rec) { const r = store.records().find(x => x.id === t.dataset.rec); state.editing = structuredClone({ extras: [], ...r }); state.view = 'input'; render(); }
+    else if (t.dataset.q) { state.query = t.dataset.q; $('#q').value = state.query; renderResultsOnly(); }
+    else if (t.dataset.go) { state.view = t.dataset.go; render(); }
+    else if (t.dataset.fdel !== undefined) { collectForm(); state.editing.findings.splice(+t.dataset.fdel, 1); render(); }
+    else if (t.dataset.xadd !== undefined) addExtraAsItem(+t.dataset.xadd);
+    else if (t.dataset.xdel !== undefined) { collectForm(); state.editing.extras.splice(+t.dataset.xdel, 1); render(); }
+  };
+  if (state.view === 'table') $('#onlyFlagged').onchange = e => { state.onlyFlagged = e.target.checked; render(); };
+  if (state.view === 'search') {
+    const q = $('#q');
+    q.oninput = () => { state.query = q.value; renderResultsOnly(); };
+    if (!state.query) q.focus();
+  }
+  if (state.view === 'input') {
+    $('#extract').onclick = runExtract;
+    $('#save').onclick = saveRecord;
+    $('#cancel').onclick = () => { state.editing = null; state.view = 'table'; render(); };
+    $('#addFinding').onclick = () => { collectForm(); state.editing.findings.push({ exam: '', text: '', abnormal: false }); render(); };
+    const del = $('#delete');
+    if (del) del.onclick = () => {
+      if (!confirm(`${state.editing.date} ${state.editing.type} 기록을 삭제할까요? 되돌릴 수 없습니다.`)) return;
+      store.deleteRecord(state.editing.id); state.editing = null; state.view = 'table'; render(); toast('삭제했습니다.');
+    };
+  }
+  if (state.view === 'settings') {
+    showPersist();
+    $('#export').onclick = () => download(`health-records-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(store.exportData(), null, 2));
+    $('#import').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try { const n = store.importData(JSON.parse(await f.text())); toast(`기록 ${n}개를 가져왔습니다.`); render(); }
+      catch (err) { alert(err.message); }
+    };
+    $('#clear').onclick = () => {
+      if (!confirm('이 기기에 저장된 모든 검진 기록을 삭제할까요? 내보내기 파일이 없으면 되돌릴 수 없습니다.')) return;
+      store.clearAll(); render(); toast('모두 삭제했습니다.');
+    };
+    $('#saveSettings').onclick = () => { store.saveSettings({ apiKey: $('#apiKey').value.trim(), model: $('#model').value }); toast('설정을 저장했습니다.'); };
+  }
+}
+
+document.querySelector('nav').onclick = e => {
+  const b = e.target.closest('button[data-view]'); if (!b) return;
+  if (b.dataset.view === 'input' && state.view !== 'input') state.editing = null;
+  state.view = b.dataset.view; render(); window.scrollTo(0, 0);
+};
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+navigator.storage?.persist?.().catch(() => {});
+
+// 개발·점검용
+window.HT = { store, render };
+render();
