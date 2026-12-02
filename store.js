@@ -12,6 +12,17 @@ function read(key, fallback) {
 }
 function write(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
 
+// 설정 형식: { provider, keys: { 서비스id: 키 }, models: { 서비스id: 모델 } }
+// v4까지의 { apiKey, model }은 Claude(anthropic) 설정으로 옮긴다. 키와 모델은 그대로 유지된다.
+export function migrateSettings(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const keys = { ...(s.keys || {}) };
+  const models = { ...(s.models || {}) };
+  if (typeof s.apiKey === 'string' && s.apiKey && !keys.anthropic) keys.anthropic = s.apiKey;
+  if (typeof s.model === 'string' && s.model && !models.anthropic) models.anthropic = s.model;
+  return { provider: typeof s.provider === 'string' && s.provider ? s.provider : 'anthropic', keys, models };
+}
+
 export const store = {
   records: () => read(K.records, []),
   saveRecords: rs => write(K.records, rs),
@@ -19,8 +30,8 @@ export const store = {
   saveCustomItems: xs => write(K.customItems, xs),
   overrides: () => read(K.overrides, {}),
   saveOverrides: o => write(K.overrides, o),
-  settings: () => ({ apiKey: '', model: 'claude-opus-5-5', ...read(K.settings, {}) }),
-  saveSettings: s => write(K.settings, s),
+  settings: () => migrateSettings(read(K.settings, {})),
+  saveSettings: s => write(K.settings, migrateSettings(s)),
 
   upsertRecord(rec) {
     const rs = this.records().filter(r => r.id !== rec.id);

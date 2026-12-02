@@ -2,6 +2,7 @@ import { CATEGORIES } from './items.js';
 import { buildItems, annotate, sortRecords, searchItems, searchFindings, findingTags, outOfRange, toNumber } from './logic.js';
 import { store } from './store.js';
 import { extractFromFiles } from './extract.js';
+import { PROVIDERS, getProvider } from './providers/index.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -196,7 +197,7 @@ function viewInput() {
     <h2>${r.id ? '결과 수정' : '새 결과 입력'}</h2>
     <div class="card">
       <h3>1. 결과지에서 자동 추출 <span class="muted">(선택)</span></h3>
-      <p class="muted">PDF나 사진을 여러 장 고를 수 있습니다. 추출하는 동안에만 파일이 Claude API로 전송되고, 저장은 이 기기에만 됩니다.</p>
+      <p class="muted">PDF나 사진을 여러 장 고를 수 있습니다. 추출하는 동안에만 파일이 ${esc(getProvider(store.settings().provider).label)} 서버(${esc(getProvider(store.settings().provider).host)})로 전송되고, 저장은 이 기기에만 됩니다.</p>
       <input type="file" id="files" accept="application/pdf,image/*" multiple>
       <button class="btn" id="extract">자동 추출</button>
       <div id="exstatus" class="muted"></div>
@@ -354,19 +355,49 @@ function viewSettings() {
       </div>
       <p id="persist" class="muted"></p>
     </div>
-    <div class="card"><h3>자동 추출 (Claude API)</h3>
-      <label class="block">API 키 <input type="password" id="apiKey" value="${esc(s.apiKey)}" placeholder="sk-ant-..." autocomplete="off"></label>
-      <label class="block">모델 <select id="model">
-        ${[['claude-opus-5-5', 'Claude Opus 5.5 (기본, 정확도 우선)'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5 (더 저렴)']].map(([v, l]) => `<option value="${v}" ${v === s.model ? 'selected' : ''}>${l}</option>`).join('')}
-      </select></label>
-      <button class="btn primary" id="saveSettings">저장</button>
-      <p class="muted">API 키는 이 기기 브라우저에만 저장되고 내보내기 파일에는 들어가지 않습니다. 추출할 때만 결과지 파일과 함께 api.anthropic.com으로 전송됩니다.</p>
-    </div>
+    <div class="card" id="ai-card">${aiSettingsHTML(s, s.provider)}</div>
     <div class="card"><h3>안내</h3>
       <p class="muted">색은 직전 측정값과 비교한 변화이며 의학적 판단이 아닙니다. 해석은 의료진과 상담하세요. 참고범위는 검진 기관마다 다를 수 있습니다.</p>
       <p class="muted">앱 버전 ${APP_VERSION}</p>
     </div>
   </section>`;
+}
+
+const CUSTOM_MODEL = '__custom';
+
+// 자동 추출 설정 카드. pid는 화면에서 고른 서비스(저장 전일 수 있음).
+function aiSettingsHTML(s, pid) {
+  const p = getProvider(pid);
+  const model = s.models[p.id] || p.models[0].id;
+  const known = p.models.some(m => m.id === model);
+  return `<h3>자동 추출 (AI 서비스)</h3>
+      <label class="block">AI 서비스 <select id="provider">
+        ${PROVIDERS.map(x => `<option value="${esc(x.id)}" ${x.id === p.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}
+      </select></label>
+      <label class="block">API 키 <input type="password" id="apiKey" value="${esc(s.keys[p.id] || '')}" placeholder="${esc(p.keyHint)}" autocomplete="off"></label>
+      <p class="muted">키 발급: <a href="${esc(p.keyPage)}" target="_blank" rel="noopener noreferrer">${esc(p.keyPage)}</a></p>
+      <label class="block">모델 <select id="model">
+        ${p.models.map(m => `<option value="${esc(m.id)}" ${m.id === model ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+        <option value="${CUSTOM_MODEL}" ${known ? '' : 'selected'}>직접 입력…</option>
+      </select></label>
+      <label class="block" id="customModelRow" ${known ? 'hidden' : ''}>모델 이름 <input id="customModel" value="${esc(known ? '' : model)}" placeholder="서비스 문서에 나온 모델 이름" autocomplete="off"></label>
+      <button class="btn primary" id="saveSettings">저장</button>
+      <p class="muted">API 키는 이 기기 브라우저에만 저장되고 내보내기 파일에는 들어가지 않습니다. 추출할 때만 결과지 파일과 함께 ${esc(p.host)} 주소로 전송됩니다.</p>`;
+}
+
+function bindAiSettings() {
+  const card = $('#ai-card');
+  const pid = () => $('#provider').value;
+  $('#provider').onchange = () => { card.innerHTML = aiSettingsHTML(store.settings(), pid()); bindAiSettings(); };
+  $('#model').onchange = () => { $('#customModelRow').hidden = $('#model').value !== CUSTOM_MODEL; };
+  $('#saveSettings').onclick = () => {
+    const s = store.settings();
+    const id = pid();
+    const model = $('#model').value === CUSTOM_MODEL ? $('#customModel').value.trim() : $('#model').value;
+    if (!model) { alert('모델 이름을 넣어 주세요.'); return; }
+    store.saveSettings({ provider: id, keys: { ...s.keys, [id]: $('#apiKey').value.trim() }, models: { ...s.models, [id]: model } });
+    toast('설정을 저장했습니다.');
+  };
 }
 
 async function showPersist() {
@@ -457,7 +488,7 @@ function bind() {
       if (!confirm('이 기기에 저장된 모든 검진 기록을 삭제할까요? 내보내기 파일이 없으면 되돌릴 수 없습니다.')) return;
       store.clearAll(); render(); toast('모두 삭제했습니다.');
     };
-    $('#saveSettings').onclick = () => { store.saveSettings({ apiKey: $('#apiKey').value.trim(), model: $('#model').value }); toast('설정을 저장했습니다.'); };
+    bindAiSettings();
   }
 }
 
@@ -468,7 +499,7 @@ document.querySelector('nav').onclick = e => {
 };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-const APP_VERSION = 'v4 (2026-12-02)';
+const APP_VERSION = 'v5 (2026-12-02)';
 // 표를 화면 높이에 맞추려고 상단 머리 높이를 CSS 변수로 넘긴다.
 const setHeadH = () => document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
 setHeadH();
