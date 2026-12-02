@@ -46,3 +46,13 @@ export function keyFingerprint(key) {
   for (const ch of String(key || '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(16).padStart(8, '0');
 }
+
+// "예시로 둘러보기"에 쓰는 가짜 기록. 실제 사람의 데이터가 아니다. id는 sample-로 시작해 내보내기에서 빠진다.
+export const SAMPLE_RECORDS = [
+  { id: 'sample-2025', date: '2025-04-10', type: '정기검진', place: '예시 검진센터', note: '예시 데이터', findings: [
+      { exam: '복부초음파', text: '경도 지방간', abnormal: true }],
+    values: { weight: 74.0, bmi: 24.6, waist: 88, sbp: 128, dbp: 82, fbs: 104, hba1c: 5.8, tc: 214, hdl: 46, ldl: 138, tg: 162, ast: 31, alt: 42, ggt: 58, hb: 14.6, cr: 0.95, egfr: 88, uric: 7.4, u_protein: '음성' } },
+  { id: 'sample-2026', date: '2026-04-12', type: '정기검진', place: '예시 검진센터', note: '예시 데이터', findings: [
+      { exam: '복부초음파', text: '특이소견 없음', abnormal: false }],
+    values: { weight: 71.5, bmi: 23.8, waist: 85, sbp: 121, dbp: 78, fbs: 97, hba1c: 5.6, tc: 196, hdl: 51, ldl: 121, tg: 128, ast: 26, alt: 30, ggt: 41, hb: 14.8, cr: 0.97, egfr: 86, uric: 6.8, u_protein: '음성' } }
+];

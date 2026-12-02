@@ -28,6 +28,7 @@ export default {
   host: 'api.anthropic.com',
   keyHint: 'sk-ant-...',
   keyPage: 'https://console.anthropic.com/settings/keys',
+  policyPage: 'https://www.anthropic.com/legal/privacy',
   // 키 발급 안내. 확인한 사실만 쓴다(계획 문서 부록 A).
   guide: {
     billing: '사용하려면 결제 정보나 크레딧 등록이 필요할 수 있습니다. 콘솔의 결제(Billing) 화면을 확인하세요.'

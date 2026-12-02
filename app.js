@@ -1,9 +1,9 @@
 import { CATEGORIES } from './items.js';
 import { buildItems, annotate, sortRecords, searchItems, searchFindings, findingTags, outOfRange, toNumber, parseRef, pickRange, withRef } from './logic.js';
-import { store } from './store.js';
+import { store, isSample } from './store.js';
 import { extractFromFiles } from './extract.js';
 import { PROVIDERS, getProvider } from './providers/index.js';
-import { CONSENT_VERSION, CONSENT_POINTS, consentValid, detectEnv, installSteps, checklistState, keyFingerprint } from './start.js';
+import { CONSENT_VERSION, CONSENT_POINTS, consentValid, detectEnv, installSteps, checklistState, keyFingerprint, SAMPLE_RECORDS } from './start.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -83,7 +83,7 @@ function tableHTML(list, records, { group = false, nofilter = false } = {}) {
   if (!rows.length) return '<p class="muted pad">조건에 맞는 항목이 없습니다.</p>';
   return `<div class="tablewrap"><table class="grid">
     <thead>
-      <tr><th class="corner" rowspan="2">항목</th>${years.map(y => `<th class="year" colspan="${y.n}">${y.y}</th>`).join('')}</tr>
+      <tr><th class="corner" rowspan="2">항목</th>${years.map(y => `<th class="year" colspan="${y.n}">${esc(y.y)}</th>`).join('')}</tr>
       <tr>${sorted.map(r => `<th class="rec" data-rec="${esc(r.id)}" title="눌러서 수정"><span>${esc(r.date.slice(5).replace('-', '.'))}</span><small>${esc(r.type)}</small></th>`).join('')}</tr>
     </thead>
     <tbody>${rows.join('')}</tbody></table></div>`;
@@ -103,7 +103,7 @@ function consentHTML() {
     <h2>시작하기 전에 확인해 주세요</h2>
     <ol>${CONSENT_POINTS.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
     <p class="muted">${esc(PRIVATE_LINE)}</p>
-    <div class="actions"><button class="btn primary" id="consentOk">확인하고 시작하기</button></div>
+    <div class="actions"><button class="btn primary" id="consentOk">확인하고 시작하기</button> <button class="btn ghost" data-privacy>데이터는 어디로 가나요</button></div>
   </div></section>`;
 }
 
@@ -111,7 +111,7 @@ function checklistHTML() {
   const e = env();
   const s = store.settings();
   const p = getProvider(s.provider);
-  const steps = checklistState({ env: e, sex: sex(), hasKey: !!s.keys[p.id], recordCount: store.records().length });
+  const steps = checklistState({ env: e, sex: sex(), hasKey: !!s.keys[p.id], recordCount: store.records().filter(r => !isSample(r)).length });
   const body = {
     install: `<p>${esc(installSteps(e))}</p>${installPrompt && !e.standalone ? '<button class="btn small" id="installApp">지금 설치</button>' : ''}
       ${e.ios ? '<p class="muted">아이폰·아이패드는 사파리와 홈 화면 앱이 저장 공간을 따로 씁니다. 홈 화면 앱 안에서 시작해야 데이터가 이어집니다.</p>' : ''}`,
@@ -120,15 +120,67 @@ function checklistHTML() {
     key: `<p>결과지 PDF·사진에서 수치를 자동으로 뽑으려면 AI 서비스 API 키가 필요합니다. 키 없이 직접 입력만으로도 쓸 수 있습니다.</p>
       <div class="actions"><button class="btn small" data-guide="${esc(p.id)}">키 발급 방법</button> <button class="btn small ghost" data-go="settings">설정에서 키 넣기</button></div>`,
     first: `<p>결과지를 올려 자동 추출하거나 직접 입력하세요. 다른 기기에서 내보낸 파일이 있으면 설정 → 가져오기로 넣습니다.</p>
-      <div class="actions"><button class="btn small" data-go="input">새 결과 입력</button></div>`
+      <div class="actions"><button class="btn small" data-go="input">새 결과 입력</button> ${store.records().some(isSample) ? '' : '<button class="btn small ghost" id="sampleLoad">예시로 둘러보기</button>'}</div>`
   };
   return `<div class="card start"><h3>처음 쓰는 방법</h3><ol class="steps">${steps.map(st => `<li class="${st.done ? 'done' : ''}">
       <div class="st-h"><span class="st-mark">${st.done ? '✓' : ''}</span><b>${esc(st.title)}</b>${st.optional ? ' <span class="muted">(선택)</span>' : ''}</div>
       <div class="st-b">${body[st.id]}</div></li>`).join('')}</ol>
-    <p class="muted">데이터 처리 안내와 앱 버전은 설정 탭 아래쪽에 있습니다.</p></div>`;
+    <div class="actions"><button class="btn small ghost" data-privacy>데이터는 어디로 가나요</button></div>
+    <p class="muted">의견은 설정 탭 아래쪽 "의견 보내기"로 보내 주세요.</p></div>`;
 }
 
 function viewStart() { return `<section>${checklistHTML()}</section>`; }
+
+// ---------- 의견 보내기·데이터 처리 안내 ----------
+const FEEDBACK_EMAIL = 'mystelee@gmail.com';
+
+function feedbackHTML() {
+  const subject = `[건강검진 기록 의견] 앱 버전 ${APP_VERSION}`;
+  const body = '어느 화면에서:\n무엇을 하다가:\n무엇이 안 됐는지:\n\n(수치나 결과지 사진은 넣지 마세요)';
+  const href = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return `<div class="card"><h3>의견 보내기</h3>
+    <p>오류나 불편한 점은 메일로 알려 주세요: <a href="${esc(href)}">${esc(FEEDBACK_EMAIL)}</a></p>
+    <p class="muted">수치나 결과지 사진은 보내지 마세요. 보내 주신 메일 주소와 내용은 오류 확인과 회신에만 쓰고, 처리가 끝나면 삭제합니다.</p></div>`;
+}
+
+function privacyHTML() {
+  const link = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`;
+  return `<h2>데이터는 어디로 가나요</h2>
+    <ul class="plist">
+      <li><b>검진 기록</b>은 이 기기 브라우저에만 저장됩니다. 서버로 보내는 기능이 없고, 만든 사람과 회사는 볼 수 없습니다.</li>
+      <li><b>결과지 파일</b>은 "자동 추출"을 누른 그 순간에만, 설정에서 고른 AI 서비스로 사용자 본인의 키를 써서 전송됩니다. 파일을 그 서비스에 따로 올려 두는 방식은 쓰지 않습니다.
+        <ul>${PROVIDERS.map(p => `<li>${esc(p.label)} (${esc(p.host)}): ${p.notice ? esc(p.notice) + ' ' : ''}${link(p.policyPage, '데이터 처리 정책')}</li>`).join('')}</ul></li>
+      <li>보낸 결과지가 서비스 개선에 쓰일 수 있는 경우(지금은 Gemini 무료 등급)에는 처음 추출할 때 한 번 더 확인을 받습니다.</li>
+      <li><b>API 키</b>는 이 기기 브라우저에만 저장되고, 내보내기 파일에는 들어가지 않습니다.</li>
+      <li><b>성별 설정</b>은 판정 기준을 고르는 데만 씁니다. 사용자가 직접 내보내기를 할 때만 그 파일에 들어가고, AI 서비스로는 보내지 않습니다.</li>
+      <li><b>사용 통계, 분석 도구, 광고 추적</b>이 없습니다.</li>
+      <li><b>앱 화면 파일</b>은 GitHub Pages에서 받습니다. GitHub는 보안을 위해 접속 IP를 기록하지만, 만든 사람은 그 기록을 볼 수 없습니다.</li>
+      <li><b>백업</b>은 내보내기 파일뿐입니다. 앱을 지우거나 브라우저 데이터를 지우면 기록도 사라집니다.</li>
+      <li><b>내보낸 파일</b>은 암호화되지 않은 건강 정보입니다. 메신저나 클라우드에 올리면 그곳에 남으니, 가능하면 USB 케이블이나 근거리 공유로 옮기세요.</li>
+      <li>색과 H/L 표시는 이전 수치·참고범위와 비교한 결과일 뿐 의학적 판단이 아닙니다.</li>
+      <li>${esc(PRIVATE_LINE)}</li>
+    </ul>
+    <div class="actions"><button class="btn ghost" data-close>닫기</button></div>`;
+}
+
+// 가져오기 전에 무엇이 들어오는지 보여 주고 확인을 받는다
+function confirmImport(data) {
+  const v = store.previewImport(data);
+  const sexText = { male: '남성', female: '여성' }[v.sex];
+  return new Promise(resolve => {
+    modal(`<h2>이 파일을 가져올까요?</h2>
+      <ul class="plist">
+        <li>기록 <b>${v.count}</b>개${v.count ? ` (${esc(v.from)} ~ ${esc(v.to)})` : ''}</li>
+        <li>이 기기에 이미 있어 파일 내용으로 바뀌는 기록 <b>${v.overwrite}</b>개</li>
+        ${v.customItems ? `<li>사용자가 추가한 항목 ${v.customItems}개</li>` : ''}
+        ${v.invalid ? `<li class="warn">형식이 맞지 않아 빼는 기록 ${v.invalid}개</li>` : ''}
+        ${sexText && !sex() ? `<li>성별 기준: ${sexText}(이 기기에 아직 고르지 않아 파일 값을 씁니다)</li>` : ''}
+      </ul>
+      <p class="muted">다른 사람이 보낸 파일이면 내 기록과 섞입니다. 내 파일이 맞는지 확인해 주세요.</p>
+      <div class="actions"><button class="btn primary" data-imp="ok">가져오기</button><button class="btn ghost" data-imp="no">취소</button></div>`, () => resolve(false));
+    document.querySelectorAll('[data-imp]').forEach(b => b.onclick = () => { closeModal(true); resolve(b.dataset.imp === 'ok'); });
+  });
+}
 
 function guideHTML(p) {
   return `<h2>${esc(p.label)} API 키 발급 방법</h2>
@@ -204,7 +256,9 @@ function viewTable() {
   const recs = store.records();
   const list = state.category === '전체' ? all : all.filter(i => i.category === state.category);
   const cats = ['전체', ...CATEGORIES, ...new Set(all.filter(i => !CATEGORIES.includes(i.category)).map(i => i.category))];
+  const sampleBar = recs.some(isSample) ? '<div class="banner">예시 데이터를 보고 있습니다. 실제 사람의 기록이 아닙니다. <button class="btn small" id="sampleClear">예시 지우기</button></div>' : '';
   return `<section>
+    ${sampleBar}
     ${summaryHTML(all, recs)}
     <div class="chips scroll">${cats.map(c => `<button class="chip ${c === state.category ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
     ${recs.length ? LEGEND : ''}
@@ -438,10 +492,11 @@ function viewSettings() {
       <p class="muted">헤모글로빈, 허리둘레처럼 성별마다 기준이 다른 항목을 판정하는 데만 씁니다. 결과지에 참고치가 적혀 있으면 그 참고치가 먼저입니다. 고르지 않으면 이런 항목은 결과지 참고치가 있을 때만 판정합니다. 이 기기에만 저장되고 AI 서비스로 보내지 않습니다.</p>
     </div>
     <div class="card" id="ai-card">${aiSettingsHTML(s, s.provider)}</div>
+    ${feedbackHTML()}
     <div class="card"><h3>안내</h3>
       <ul class="muted">${CONSENT_POINTS.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
       <p class="muted">참고범위는 검진 기관마다 다를 수 있습니다. ${esc(PRIVATE_LINE)}</p>
-      <div class="actions"><button class="btn small ghost" data-go="start">처음 쓰는 방법</button></div>
+      <div class="actions"><button class="btn small ghost" data-go="start">처음 쓰는 방법</button> <button class="btn small ghost" data-privacy>데이터는 어디로 가나요</button></div>
       <p class="muted">앱 버전 ${APP_VERSION}</p>
     </div>
   </section>`;
@@ -541,6 +596,7 @@ function render() {
   document.querySelector('nav').hidden = !ok;
   if (!ok) {
     $('#main').innerHTML = consentHTML();
+    $('[data-privacy]').onclick = () => modal(privacyHTML());
     $('#consentOk').onclick = () => {
       store.saveConsent({ version: CONSENT_VERSION, at: new Date().toISOString().slice(0, 10) });
       state.view = store.records().length ? 'table' : 'start'; render(); window.scrollTo(0, 0);
@@ -563,9 +619,10 @@ function renderResultsOnly() {
 function bind() {
   const main = $('#main');
   main.onclick = e => {
-    const t = e.target.closest('[data-cat],[data-filter],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel],[data-guide]');
+    const t = e.target.closest('[data-cat],[data-filter],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel],[data-guide],[data-privacy]');
     if (!t) return;
     if (t.dataset.guide) { modal(guideHTML(getProvider(t.dataset.guide))); return; }
+    if (t.hasAttribute('data-privacy')) { modal(privacyHTML()); return; }
     if (t.dataset.cat) { state.category = t.dataset.cat; render(); }
     else if (t.dataset.filter) { state.filter = t.dataset.filter; render(); }
     else if (t.dataset.item) openItem(t.dataset.item);
@@ -576,6 +633,10 @@ function bind() {
     else if (t.dataset.xadd !== undefined) addExtraAsItem(+t.dataset.xadd);
     else if (t.dataset.xdel !== undefined) { collectForm(); state.editing.extras.splice(+t.dataset.xdel, 1); render(); }
   };
+  const sl = $('#sampleLoad');
+  if (sl) sl.onclick = () => { SAMPLE_RECORDS.forEach(rec => store.upsertRecord(structuredClone(rec))); state.view = 'table'; render(); toast('예시 데이터를 넣었습니다. 결과표 위의 "예시 지우기"로 지울 수 있습니다.'); };
+  const sc = $('#sampleClear');
+  if (sc) sc.onclick = () => { store.saveRecords(store.records().filter(rec => !isSample(rec))); render(); toast('예시 데이터를 지웠습니다.'); };
   const ss = $('#startSex');
   if (ss) ss.onchange = () => { store.saveProfile({ sex: ss.value }); toast('성별 기준을 저장했습니다.'); render(); };
   const ia = $('#installApp');
@@ -605,8 +666,13 @@ function bind() {
     $('#export').onclick = () => download(`health-records-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(store.exportData(), null, 2));
     $('#import').onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
-      try { const n = store.importData(JSON.parse(await f.text())); toast(`기록 ${n}개를 가져왔습니다.`); render(); }
-      catch (err) { alert(err.message); }
+      e.target.value = '';
+      try {
+        let data;
+        try { data = JSON.parse(await f.text()); } catch { throw new Error('파일을 읽지 못했습니다. 이 앱에서 내보낸 .json 파일인지 확인해 주세요.'); }
+        if (!(await confirmImport(data))) { toast('가져오기를 취소했습니다.'); return; }
+        const n = store.importData(data); toast(`기록 ${n}개를 가져왔습니다.`); render();
+      } catch (err) { alert(err.message); }
     };
     $('#clear').onclick = () => {
       if (!confirm('이 기기에 저장된 모든 검진 기록을 삭제할까요? 내보내기 파일이 없으면 되돌릴 수 없습니다.')) return;

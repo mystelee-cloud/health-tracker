@@ -11,6 +11,7 @@ const provider = {
   host: 'generativelanguage.googleapis.com',
   keyHint: 'AIza...',
   keyPage: 'https://aistudio.google.com/apikey',
+  policyPage: 'https://ai.google.dev/gemini-api/terms',
   notice: '주의: 결제를 등록하지 않은 무료 등급에서는 보낸 결과지가 Google 제품 개선에 쓰이고 사람이 검토할 수 있습니다. 결제를 등록한 유료 등급에서는 개선에 쓰지 않는다고 밝히고 있습니다.',
   // 무료 등급에서는 보낸 내용이 제품 개선에 쓰일 수 있다 → 처음 추출할 때 경고 창을 띄운다
   trainingRisk: '결제를 등록하지 않은 무료 등급 키라면, 보내는 결과지가 Google 제품 개선에 쓰이고 사람이 직접 볼 수 있습니다. 건강검진 결과는 민감한 정보입니다. 결제를 등록한 유료 등급 키를 쓰거나 다른 AI 서비스를 고르는 것을 권합니다.',

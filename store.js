@@ -10,6 +10,24 @@ const K = {
 
 const SEXES = ['male', 'female'];
 
+// 예시 데이터 기록 id는 이 글자로 시작한다. 내보내기에는 넣지 않는다.
+export const SAMPLE_PREFIX = 'sample-';
+export const isSample = r => typeof r?.id === 'string' && r.id.startsWith(SAMPLE_PREFIX);
+
+// 가져올 수 있는 기록인지: id 문자열, 날짜 YYYY-MM-DD, values·refs는 객체, findings는 배열
+export function validRecord(r) {
+  const obj = v => v === undefined || (v !== null && typeof v === 'object' && !Array.isArray(v));
+  return !!r && typeof r === 'object' && typeof r.id === 'string' && r.id !== '' &&
+    typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) &&
+    obj(r.values) && obj(r.refs) && (r.findings === undefined || Array.isArray(r.findings));
+}
+
+function checkFormat(data) {
+  if (!data || data.format !== 'health-tracker-export' || !Array.isArray(data.records)) {
+    throw new Error('건강검진 관리 앱에서 내보낸 파일이 아닙니다.');
+  }
+}
+
 function read(key, fallback) {
   try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
   catch { return fallback; }
@@ -56,26 +74,41 @@ export const store = {
   exportData() {
     return {
       format: 'health-tracker-export', version: 2, exportedAt: new Date().toISOString(),
-      records: this.records(), customItems: this.customItems(), itemOverrides: this.overrides(), profile: this.profile()
+      records: this.records().filter(r => !isSample(r)), customItems: this.customItems(), itemOverrides: this.overrides(), profile: this.profile()
     };
   },
 
   // 같은 id의 기록은 가져온 파일 쪽으로 바꾸고, 나머지는 합친다.
   // v1 파일(성별·결과지 참고치 없음)도 그대로 가져온다. v2에서 늘어난 것은 기록의 refs와 profile뿐이라 변환이 필요 없다.
   // 성별은 이 기기에 아직 고르지 않았을 때만 파일 쪽 값을 쓴다.
+  // 가져오기 전에 보여 줄 요약: 기록 수, 날짜 범위, 덮어쓸 기록 수, 형식이 틀려 버릴 기록 수
+  previewImport(data) {
+    checkFormat(data);
+    const ok = data.records.filter(validRecord);
+    const have = new Set(this.records().map(r => r.id));
+    const dates = ok.map(r => r.date).sort();
+    return {
+      count: ok.length,
+      invalid: data.records.length - ok.length,
+      overwrite: ok.filter(r => have.has(r.id)).length,
+      from: dates[0] || '', to: dates[dates.length - 1] || '',
+      customItems: Array.isArray(data.customItems) ? data.customItems.length : 0,
+      sex: SEXES.includes(data.profile?.sex) ? data.profile.sex : ''
+    };
+  },
+
   importData(data) {
-    if (!data || data.format !== 'health-tracker-export' || !Array.isArray(data.records)) {
-      throw new Error('건강검진 관리 앱에서 내보낸 파일이 아닙니다.');
-    }
+    checkFormat(data);
+    const ok = data.records.filter(validRecord);
     const byId = new Map(this.records().map(r => [r.id, r]));
-    data.records.forEach(r => byId.set(r.id, r));
+    ok.forEach(r => byId.set(r.id, r));
     this.saveRecords([...byId.values()]);
     const ci = new Map(this.customItems().map(i => [i.id, i]));
     (data.customItems || []).forEach(i => ci.set(i.id, i));
     this.saveCustomItems([...ci.values()]);
     this.saveOverrides({ ...this.overrides(), ...(data.itemOverrides || {}) });
     if (!this.profile().sex && SEXES.includes(data.profile?.sex)) this.saveProfile({ sex: data.profile.sex });
-    return data.records.length;
+    return ok.length;
   },
 
   clearAll() { Object.values(K).filter(k => k !== K.settings).forEach(k => localStorage.removeItem(k)); }

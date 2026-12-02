@@ -239,3 +239,7 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14.5px; font-var
 .banner { background: var(--flag-bg); border-left: 4px solid var(--flag-line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-weight: 600; }
 .warn { background: var(--worse-bg); color: var(--ink); border-left: 4px solid var(--worse); border-radius: 8px; padding: 10px 12px; }
 .sheet code { background: var(--same-bg); padding: 0 5px; border-radius: 4px; }
+.plist { padding-left: 1.2em; }
+.plist > li { margin: 8px 0; }
+.plist ul { padding-left: 1.1em; margin: 6px 0; font-size: 15px; }
+.banner .btn { margin-left: 8px; vertical-align: middle; }

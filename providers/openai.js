@@ -15,6 +15,7 @@ const provider = {
   host: 'api.openai.com',
   keyHint: 'sk-...',
   keyPage: 'https://platform.openai.com/api-keys',
+  policyPage: 'https://developers.openai.com/api/docs/guides/your-data',
   notice: 'OpenAI는 API로 보낸 데이터를 기본적으로 모델 학습에 쓰지 않는다고 밝히고 있습니다(남용 감시용 기록은 최대 30일 보관).',
   guide: {
     billing: '사용하려면 결제 등록과 크레딧 충전이 필요할 수 있습니다. 크레딧이 없으면 추출할 때 잔액 부족 오류가 납니다.'

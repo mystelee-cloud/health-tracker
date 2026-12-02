@@ -1,0 +1,14 @@
+# 이 저장소는 공개된다. 개인 건강 데이터는 절대 넣지 않는다.
+# 결과지 원본
+*.pdf
+*.jpg
+*.jpeg
+*.heic
+*.webp
+# 내보낸 기록, 초기 데이터, 정확도 비교용 정답·결과
+health-records-*.json
+seed*.json
+*answer*.json
+*-truth.json
+results/
+answers/

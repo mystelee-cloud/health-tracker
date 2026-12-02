@@ -6,6 +6,8 @@
 <title>건강검진 기록</title>
 <meta name="theme-color" content="#1f6f5c">
 <meta name="robots" content="noindex">
+<!-- 앱이 접속할 수 있는 곳을 이 사이트와 AI 서비스 3곳으로 제한한다(GitHub Pages는 응답 헤더를 걸 수 없어 meta로 건다) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.anthropic.com https://api.openai.com https://generativelanguage.googleapis.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
