@@ -8,7 +8,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const TYPES = ['정기검진', '중간 혈액검사', '인바디', '기타'];
 const QUICK = ['간', '통풍', '콜레스테롤', '당뇨', '신장', '혈압', '비만', '심장', '갑상선', '암'];
 
-const state = { view: 'table', category: '전체', onlyFlagged: false, query: '', editing: null };
+const state = { view: 'table', category: '전체', filter: 'all', oorOpen: !window.matchMedia('(max-width: 640px)').matches, query: '', editing: null };
 
 function items() { return buildItems(store.customItems(), store.overrides()); }
 
@@ -22,19 +22,33 @@ function rangeText(it) {
 }
 const DIR = { lower: '낮을수록 좋음', higher: '높을수록 좋음', range: '참고범위 안이 좋음', qual: '정상값이 좋음', none: '비교 안 함' };
 
+const FLAG_LABEL = { high: '높음', low: '낮음', abnormal: '이상' };
+const flagPill = f => f ? `<span class="fm fm-${f}">${FLAG_LABEL[f] || '이상'}</span>` : '';
+
 function cellHTML(it, cell) {
-  if (!cell) return '<td class="empty">–</td>';
+  if (!cell) return '<td class="empty">·</td>';
   const cls = ['v', cell.change || 'first', cell.flag ? 'flag' : ''].join(' ');
   let arrow = '';
   const n = toNumber(cell.value), p = toNumber(cell.prev);
   if (cell.change && cell.change !== 'same' && n !== null && p !== null) arrow = n > p ? '▲' : '▼';
   else if (cell.change && cell.change !== 'same') arrow = cell.change === 'better' ? '↑' : '↓';
-  const flagMark = cell.flag === 'high' ? ' <span class="fm">H</span>' : cell.flag === 'low' ? ' <span class="fm">L</span>' : cell.flag ? ' <span class="fm">!</span>' : '';
-  const title = cell.prev !== null && cell.prev !== undefined ? `직전 ${cell.prev}` : '첫 측정';
-  return `<td class="${cls}" title="${esc(title)}"><span class="num">${esc(cell.value)}</span>${arrow ? `<span class="ar">${arrow}</span>` : ''}${flagMark}</td>`;
+  const title = (cell.prev !== null && cell.prev !== undefined ? `직전 ${cell.prev}` : '첫 측정') + (cell.flag ? ` · 참고범위 밖(${FLAG_LABEL[cell.flag] || '이상'})` : '');
+  return `<td class="${cls}" title="${esc(title)}"><span class="cv"><span class="num">${esc(cell.value)}</span>${arrow ? `<span class="ar">${arrow}</span>` : ''}</span>${cell.flag ? flagPill(cell.flag) : ''}</td>`;
 }
 
-function tableHTML(list, records) {
+function latestOf(cs) {
+  for (let i = cs.length - 1; i >= 0; i--) if (cs[i]) return { cell: cs[i], idx: i };
+  return null;
+}
+
+function passFilter(latest, nofilter) {
+  if (nofilter) return true;
+  if (state.filter === 'flag') return !!(latest && latest.cell.flag);
+  if (state.filter === 'worse') return !!(latest && latest.cell.change === 'worse');
+  return true;
+}
+
+function tableHTML(list, records, { group = false, nofilter = false } = {}) {
   if (!records.length) return emptyHTML();
   const { sorted, cells } = annotate(list, records);
   const years = [];
@@ -43,17 +57,26 @@ function tableHTML(list, records) {
     const last = years[years.length - 1];
     if (last && last.y === y) last.n++; else years.push({ y, n: 1 });
   });
-  const rows = list.map(it => {
+  const cols = sorted.length;
+  let lastCat = null;
+  const rows = [];
+  for (const it of list) {
     const cs = cells[it.id];
-    if (!cs.some(Boolean)) return '';
-    const latest = [...cs].reverse().find(Boolean);
-    if (state.onlyFlagged && !(latest && (latest.flag || latest.change === 'worse'))) return '';
-    return `<tr><th class="item" data-item="${esc(it.id)}"><span class="nm">${esc(it.name)}</span><span class="meta">${esc(it.unit)}${it.unit && rangeText(it) ? ' · ' : ''}${esc(rangeText(it))}</span></th>${cs.map(c => cellHTML(it, c)).join('')}</tr>`;
-  }).filter(Boolean);
+    if (!cs.some(Boolean)) continue;
+    const latest = latestOf(cs);
+    if (!passFilter(latest, nofilter)) continue;
+    if (group && it.category !== lastCat) {
+      lastCat = it.category;
+      rows.push(`<tr class="cat"><th class="item cat-h" scope="rowgroup">${esc(it.category)}</th><td colspan="${cols}"></td></tr>`);
+    }
+    const lf = latest && latest.cell.flag;
+    const meta = [it.unit, rangeText(it)].filter(Boolean).join(' · ');
+    rows.push(`<tr class="${lf ? 'row-flag' : ''}"><th class="item" scope="row" data-item="${esc(it.id)}"><span class="nm">${esc(it.name)}</span>${meta ? `<span class="meta">${esc(meta)}</span>` : ''}</th>${cs.map(c => cellHTML(it, c)).join('')}</tr>`);
+  }
   if (!rows.length) return '<p class="muted pad">조건에 맞는 항목이 없습니다.</p>';
   return `<div class="tablewrap"><table class="grid">
     <thead>
-      <tr><th class="corner" rowspan="2">항목</th>${years.map(y => `<th class="year" colspan="${y.n}">${y.y}년</th>`).join('')}</tr>
+      <tr><th class="corner" rowspan="2">항목</th>${years.map(y => `<th class="year" colspan="${y.n}">${y.y}</th>`).join('')}</tr>
       <tr>${sorted.map(r => `<th class="rec" data-rec="${esc(r.id)}" title="눌러서 수정"><span>${esc(r.date.slice(5).replace('-', '.'))}</span><small>${esc(r.type)}</small></th>`).join('')}</tr>
     </thead>
     <tbody>${rows.join('')}</tbody></table></div>`;
@@ -63,13 +86,41 @@ function emptyHTML() {
   return `<div class="empty-state">
     <p>아직 저장된 결과가 없습니다.</p>
     <p class="muted">설정 탭에서 초기 데이터 파일(seed-2025-2026.json)을 가져오거나, 입력 탭에서 새 결과를 넣어 주세요.</p>
-    <button class="btn" data-go="settings">설정으로 가기</button> <button class="btn ghost" data-go="input">새 결과 입력</button>
+    <div class="actions center"><button class="btn" data-go="settings">설정으로 가기</button> <button class="btn ghost" data-go="input">새 결과 입력</button></div>
   </div>`;
 }
 
 const LEGEND = `<div class="legend">
-  <span><i class="sw better"></i>좋아짐</span><span><i class="sw worse"></i>나빠짐</span><span><i class="sw same"></i>변화 거의 없음(2% 미만)</span>
-  <span><b class="fm">H</b>/<b class="fm">L</b>/<b class="fm">!</b> 참고범위 밖(굵게)</span><span class="muted">비교 대상: 직전 측정값</span></div>`;
+  <span><i class="sw better"></i>좋아짐</span><span><i class="sw worse"></i>나빠짐</span><span><i class="sw same"></i>거의 같음(2% 미만)</span>
+  <span><b class="fm fm-high">높음</b> <b class="fm fm-low">낮음</b> 참고범위 밖</span><span class="muted">색은 직전 측정값과 비교</span></div>`;
+
+function summaryHTML(all, recs) {
+  if (!recs.length) return '';
+  const { sorted, cells } = annotate(all, recs);
+  const flagged = [];
+  let worse = 0, better = 0;
+  for (const it of all) {
+    const l = latestOf(cells[it.id]);
+    if (!l) continue;
+    if (l.cell.change === 'worse') worse++;
+    if (l.cell.change === 'better') better++;
+    if (l.cell.flag) flagged.push({ it, cell: l.cell, rec: sorted[l.idx] });
+  }
+  const last = sorted[sorted.length - 1];
+  const list = flagged.map(({ it, cell, rec }) => `<li><button class="oor" data-item="${esc(it.id)}">
+      <span class="oor-n">${esc(it.name)}<small>${esc(it.category)}${rec.id !== last.id ? ' · ' + esc(rec.date) : ''}</small></span>
+      <span class="oor-v"><b>${esc(cell.value)}</b> <small>${esc(it.unit)}</small></span>
+      <span class="oor-r">${esc(rangeText(it))}</span>
+      ${flagPill(cell.flag)}</button></li>`).join('');
+  const seg = (k, label, n) => `<button class="seg ${state.filter === k ? 'on' : ''}" data-filter="${k}" aria-pressed="${state.filter === k}">${label}${n !== undefined ? ` <b>${n}</b>` : ''}</button>`;
+  return `<div class="summary">
+    <div class="sum-head">
+      <div><div class="eyebrow">최근 검사</div><div class="sum-date">${esc(last.date.replace(/-/g, '.'))} <span class="muted">${esc(last.type)}</span></div></div>
+      <div class="segs" role="group" aria-label="표 보기">${seg('all', '전체')}${seg('flag', '범위 밖', flagged.length)}${seg('worse', '나빠짐', worse)}</div>
+    </div>
+    ${flagged.length ? `<details class="oor-box" ${state.oorOpen ? 'open' : ''}><summary>참고범위를 벗어난 항목 <b>${flagged.length}</b>개 <span class="muted">· 직전보다 좋아짐 ${better} · 나빠짐 ${worse}</span></summary><ul class="oor-list">${list}</ul></details>` : '<p class="ok">최근 값 중 참고범위를 벗어난 항목이 없습니다.</p>'}
+  </div>`;
+}
 
 function viewTable() {
   const all = items();
@@ -77,10 +128,10 @@ function viewTable() {
   const list = state.category === '전체' ? all : all.filter(i => i.category === state.category);
   const cats = ['전체', ...CATEGORIES, ...new Set(all.filter(i => !CATEGORIES.includes(i.category)).map(i => i.category))];
   return `<section>
-    <div class="chips">${cats.map(c => `<button class="chip ${c === state.category ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-    <label class="toggle"><input type="checkbox" id="onlyFlagged" ${state.onlyFlagged ? 'checked' : ''}> 최근값이 범위 밖이거나 나빠진 항목만</label>
-    ${LEGEND}
-    ${tableHTML(list, recs)}
+    ${summaryHTML(all, recs)}
+    <div class="chips scroll">${cats.map(c => `<button class="chip ${c === state.category ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    ${recs.length ? LEGEND : ''}
+    ${tableHTML(list, recs, { group: state.category === '전체' })}
   </section>`;
 }
 
@@ -100,7 +151,7 @@ function viewSearch() {
     const its = searchItems(items(), q);
     const fs = searchFindings(recs, q);
     body = `<h3>검사 수치 <span class="count">${its.length}</span></h3>
-      ${its.length ? LEGEND + tableHTML(its, recs) : '<p class="muted">맞는 검사 항목이 없습니다.</p>'}
+      ${its.length ? LEGEND + tableHTML(its, recs, { nofilter: true }) : '<p class="muted">맞는 검사 항목이 없습니다.</p>'}
       <h3>소견 <span class="count">${fs.length}</span></h3>
       ${fs.length ? findingsListHTML(fs) : '<p class="muted">맞는 소견이 없습니다.</p>'}`;
   }
@@ -279,7 +330,7 @@ function openItem(id) {
     <p class="muted">${esc(it.category)} · ${esc(it.unit)} · 참고 ${esc(rangeText(it) || '없음')} · ${DIR[it.better]}</p>
     ${sparkline(it, pts)}
     <table class="mini"><tr><th>날짜</th><th>종류</th><th>값</th><th>변화</th></tr>
-    ${pts.reverse().map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.type)}</td><td class="v ${p.change || ''} ${p.flag ? 'flag' : ''}">${esc(p.value)}</td><td>${{ better: '좋아짐', worse: '나빠짐', same: '비슷함' }[p.change] || '첫 측정'}</td></tr>`).join('')}</table>
+    ${pts.reverse().map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.type)}</td><td class="v ${p.change || ''} ${p.flag ? 'flag' : ''}"><span class="num">${esc(p.value)}</span> ${flagPill(p.flag)}</td><td>${{ better: '좋아짐', worse: '나빠짐', same: '비슷함' }[p.change] || '첫 측정'}</td></tr>`).join('')}</table>
     <label class="block">검색 태그 (쉼표로 구분) <input id="tagEdit" value="${esc((it.tags || []).join(', '))}"></label>
     <div class="actions"><button class="btn primary" id="saveTags">태그 저장</button><button class="btn ghost" data-close>닫기</button></div>`);
   $('#saveTags').onclick = () => {
@@ -361,9 +412,10 @@ function renderResultsOnly() {
 function bind() {
   const main = $('#main');
   main.onclick = e => {
-    const t = e.target.closest('[data-cat],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel]');
+    const t = e.target.closest('[data-cat],[data-filter],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel]');
     if (!t) return;
     if (t.dataset.cat) { state.category = t.dataset.cat; render(); }
+    else if (t.dataset.filter) { state.filter = t.dataset.filter; render(); }
     else if (t.dataset.item) openItem(t.dataset.item);
     else if (t.dataset.rec) { const r = store.records().find(x => x.id === t.dataset.rec); state.editing = structuredClone({ extras: [], ...r }); state.view = 'input'; render(); }
     else if (t.dataset.q) { state.query = t.dataset.q; $('#q').value = state.query; renderResultsOnly(); }
@@ -372,7 +424,10 @@ function bind() {
     else if (t.dataset.xadd !== undefined) addExtraAsItem(+t.dataset.xadd);
     else if (t.dataset.xdel !== undefined) { collectForm(); state.editing.extras.splice(+t.dataset.xdel, 1); render(); }
   };
-  if (state.view === 'table') $('#onlyFlagged').onchange = e => { state.onlyFlagged = e.target.checked; render(); };
+  const box = $('.oor-box');
+  if (box) box.ontoggle = () => { state.oorOpen = box.open; };
+  // 최신 측정이 오른쪽 끝에 있으므로 좁은 화면에서는 끝으로 스크롤
+  document.querySelectorAll('.tablewrap').forEach(w => { w.scrollLeft = w.scrollWidth; });
   if (state.view === 'search') {
     const q = $('#q');
     q.oninput = () => { state.query = q.value; renderResultsOnly(); };
