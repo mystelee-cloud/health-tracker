@@ -364,6 +364,7 @@ function viewSettings() {
     </div>
     <div class="card"><h3>안내</h3>
       <p class="muted">색은 직전 측정값과 비교한 변화이며 의학적 판단이 아닙니다. 해석은 의료진과 상담하세요. 참고범위는 검진 기관마다 다를 수 있습니다.</p>
+      <p class="muted">앱 버전 ${APP_VERSION}</p>
     </div>
   </section>`;
 }
@@ -467,7 +468,20 @@ document.querySelector('nav').onclick = e => {
 };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+const APP_VERSION = 'v3 (2026-12-02)';
+if ('serviceWorker' in navigator) {
+  // 새 버전이 설치되어 이 화면을 넘겨받으면 한 번 새로고침해서 바로 새 화면을 보여 준다.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true; location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
 navigator.storage?.persist?.().catch(() => {});
 
 // 개발·점검용

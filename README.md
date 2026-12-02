@@ -51,4 +51,4 @@ py -m http.server 8766 --bind 127.0.0.1
 
 ## 코드 수정 후 배포
 
-`sw.js`의 `CACHE` 이름(`health-tracker-v2`)을 올려야 폰에 설치된 앱이 새 파일을 받습니다.
+`sw.js`의 `CACHE` 이름(`health-tracker-v3`)을 올려야 폰에 설치된 앱이 새 파일을 받습니다.
