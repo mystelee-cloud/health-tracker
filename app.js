@@ -33,15 +33,16 @@ const PRIVATE_LINE = '상업적인 서비스가 아닌 개인 프로젝트이며
 const FLAG_LABEL = { high: '높음', low: '낮음', abnormal: '이상' };
 const flagPill = f => f ? `<span class="fm fm-${f}">${FLAG_LABEL[f] || '이상'}</span>` : '';
 
-function cellHTML(it, cell) {
-  if (!cell) return '<td class="empty">·</td>';
+function cellHTML(it, cell, recId) {
+  const edit = recId ? ` data-edit="${esc(recId)}" data-field="${esc(it.id)}"` : '';
+  if (!cell) return `<td class="empty"${edit} title="눌러서 이 기록에 값 넣기">·</td>`;
   const cls = ['v', cell.change || 'first', cell.flag ? 'flag' : ''].join(' ');
   let arrow = '';
   const n = toNumber(cell.value), p = toNumber(cell.prev);
   if (cell.change && cell.change !== 'same' && n !== null && p !== null) arrow = n > p ? '▲' : '▼';
   else if (cell.change && cell.change !== 'same') arrow = cell.change === 'better' ? '↑' : '↓';
   const title = (cell.prev !== null && cell.prev !== undefined ? `직전 ${cell.prev}` : '첫 측정') + (cell.ref ? ` · 결과지 참고치 ${cell.ref}` : '') + (cell.flag ? ` · 참고범위 밖(${FLAG_LABEL[cell.flag] || '이상'})` : '');
-  return `<td class="${cls}" title="${esc(title)}"><span class="cv"><span class="num">${esc(cell.value)}</span>${arrow ? `<span class="ar">${arrow}</span>` : ''}</span>${cell.flag ? flagPill(cell.flag) : ''}</td>`;
+  return `<td class="${cls}"${edit} title="${esc(title + ' · 눌러서 고치기')}"><span class="cv"><span class="num">${esc(cell.value)}</span>${arrow ? `<span class="ar">${arrow}</span>` : ''}</span>${cell.flag ? flagPill(cell.flag) : ''}</td>`;
 }
 
 function latestOf(cs) {
@@ -79,7 +80,7 @@ function tableHTML(list, records, { group = false, nofilter = false } = {}) {
     }
     const lf = latest && latest.cell.flag;
     const meta = [it.unit, rangeText(it)].filter(Boolean).join(' · ');
-    rows.push(`<tr class="${lf ? 'row-flag' : ''}"><th class="item" scope="row" data-item="${esc(it.id)}"><span class="nm">${esc(it.name)}</span>${meta ? `<span class="meta">${esc(meta)}</span>` : ''}</th>${cs.map(c => cellHTML(it, c)).join('')}</tr>`);
+    rows.push(`<tr class="${lf ? 'row-flag' : ''}"><th class="item" scope="row" data-item="${esc(it.id)}"><span class="nm">${esc(it.name)}</span>${meta ? `<span class="meta">${esc(meta)}</span>` : ''}</th>${cs.map((c, i) => cellHTML(it, c, sorted[i].id)).join('')}</tr>`);
   }
   if (!rows.length) return '<p class="muted pad">조건에 맞는 항목이 없습니다.</p>';
   return `<div class="tablewrap"><table class="grid">
@@ -222,7 +223,8 @@ function confirmTrainingRisk(p, key) {
 
 const LEGEND = `<div class="legend">
   <span><i class="sw better"></i>참고 방향으로 변동</span><span><i class="sw worse"></i>반대 방향으로 변동</span><span><i class="sw same"></i>변동 2% 미만</span>
-  <span><b class="fm fm-high">높음</b> <b class="fm fm-low">낮음</b> 참고범위 밖</span><span class="muted">이전 수치 대비 변동이며 의학적 판단이 아닙니다</span></div>`;
+  <span><b class="fm fm-high">높음</b> <b class="fm fm-low">낮음</b> 참고범위 밖</span><span class="muted">이전 수치 대비 변동이며 의학적 판단이 아닙니다</span></div>
+  <p class="muted hint">값을 고치려면 표의 숫자나 위쪽 날짜를 누르세요.</p>`;
 
 function summaryHTML(all, recs) {
   if (!recs.length) return '';
@@ -449,6 +451,19 @@ function addExtraAsItem(idx) {
   render();
 }
 
+function editRecord(recId, field) {
+  const rec = store.records().find(x => x.id === recId);
+  if (!rec) return;
+  state.editing = structuredClone({ extras: [], refs: {}, ...rec });
+  state.view = 'input'; render();
+  if (!field) { window.scrollTo(0, 0); return; }
+  const inp = document.querySelector(`[data-val="${CSS.escape(field)}"]`);
+  if (!inp) return;
+  inp.closest('details').open = true;
+  const lab = inp.closest('label'); lab.classList.add('focus');
+  inp.scrollIntoView({ block: 'center' }); inp.focus(); inp.select?.();
+}
+
 function saveRecord() {
   collectForm();
   const r = state.editing;
@@ -460,6 +475,8 @@ function saveRecord() {
     if (same.length && !confirm(`${r.date}에 이미 기록이 있습니다(${same.map(x => x.type).join(', ')}).\n같은 결과지를 두 번 넣은 것이 아니라면 [확인]을 눌러 따로 저장하세요. 그 기록을 고치려면 [취소]를 누른 뒤 결과표에서 날짜를 눌러 여세요.`)) return;
     r.id = `rec-${r.date}-${Date.now().toString(36)}`;
   }
+  const left = r.extras || [];
+  if (left.length && !confirm(`목록에 없는 검사 ${left.length}개(${left.slice(0, 3).map(x => x.name).join(', ')}${left.length > 3 ? ' 등' : ''})를 아직 항목으로 추가하지 않았습니다.\n이대로 저장하면 이 값들은 저장되지 않습니다. 저장하려면 [취소]를 누르고 "새 항목으로 추가"를 눌러 주세요.\n그래도 저장할까요?`)) return;
   const { extras, ...rec } = r;
   store.upsertRecord(rec);
   state.editing = null; state.view = 'table'; render();
@@ -484,14 +501,15 @@ function sparkline(it, points) {
 function openItem(id) {
   const it = items().find(i => i.id === id);
   const { sorted, cells } = ann([it], store.records());
-  const pts = sorted.map((r, i) => cells[id][i] && { date: r.date, type: r.type, ...cells[id][i] }).filter(Boolean);
+  const pts = sorted.map((r, i) => cells[id][i] && { recId: r.id, date: r.date, type: r.type, ...cells[id][i] }).filter(Boolean);
   modal(`<h2>${esc(it.name)}</h2>
     <p class="muted">${esc(it.category)} · ${esc(it.unit)} · 참고 ${esc(rangeText(it) || '없음')} · ${DIR[it.better]}</p>
     ${sparkline(it, pts)}
-    <table class="mini"><tr><th>날짜</th><th>종류</th><th>값</th><th>변화</th></tr>
-    ${pts.reverse().map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.type)}</td><td class="v ${p.change || ''} ${p.flag ? 'flag' : ''}"><span class="num">${esc(p.value)}</span> ${flagPill(p.flag)}</td><td>${CHANGE_LABEL[p.change] || '첫 측정'}</td></tr>`).join('')}</table>
+    <table class="mini"><tr><th>날짜</th><th>종류</th><th>값</th><th>변화</th><th></th></tr>
+    ${pts.reverse().map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.type)}</td><td class="v ${p.change || ''} ${p.flag ? 'flag' : ''}"><span class="num">${esc(p.value)}</span> ${flagPill(p.flag)}</td><td>${CHANGE_LABEL[p.change] || '첫 측정'}</td><td><button class="btn small ghost" data-medit="${esc(p.recId)}">고치기</button></td></tr>`).join('')}</table>
     <label class="block">검색 태그 (쉼표로 구분) <input id="tagEdit" value="${esc((it.tags || []).join(', '))}"></label>
     <div class="actions"><button class="btn primary" id="saveTags">태그 저장</button><button class="btn ghost" data-close>닫기</button></div>`);
+  document.querySelectorAll('[data-medit]').forEach(b => b.onclick = () => { closeModal(); editRecord(b.dataset.medit, id); });
   $('#saveTags').onclick = () => {
     const tags = $('#tagEdit').value.split(',').map(s => s.trim()).filter(Boolean);
     const o = store.overrides(); o[id] = { ...(o[id] || {}), tags }; store.saveOverrides(o);
@@ -647,7 +665,7 @@ function renderResultsOnly() {
 function bind() {
   const main = $('#main');
   main.onclick = e => {
-    const t = e.target.closest('[data-cat],[data-filter],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel],[data-guide],[data-privacy],[data-type]');
+    const t = e.target.closest('[data-cat],[data-filter],[data-item],[data-rec],[data-q],[data-go],[data-fdel],[data-xadd],[data-xdel],[data-guide],[data-privacy],[data-type],[data-edit]');
     if (!t) return;
     if (t.dataset.guide) { modal(guideHTML(getProvider(t.dataset.guide))); return; }
     if (t.hasAttribute('data-privacy')) { modal(privacyHTML()); return; }
@@ -655,7 +673,8 @@ function bind() {
     if (t.dataset.cat) { state.category = t.dataset.cat; render(); }
     else if (t.dataset.filter) { state.filter = t.dataset.filter; render(); }
     else if (t.dataset.item) openItem(t.dataset.item);
-    else if (t.dataset.rec) { const r = store.records().find(x => x.id === t.dataset.rec); state.editing = structuredClone({ extras: [], ...r }); state.view = 'input'; render(); }
+    else if (t.dataset.rec) editRecord(t.dataset.rec);
+    else if (t.dataset.edit) editRecord(t.dataset.edit, t.dataset.field);
     else if (t.dataset.q) { state.query = t.dataset.q; $('#q').value = state.query; renderResultsOnly(); }
     else if (t.dataset.go) { state.view = t.dataset.go; render(); }
     else if (t.dataset.fdel !== undefined) { collectForm(); state.editing.findings.splice(+t.dataset.fdel, 1); render(); }
