@@ -176,6 +176,7 @@ ul.findings { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; 
 .card h3 { margin-top: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; }
 label.block { display: block; margin: 8px 0; }
+[hidden] { display: none !important; }
 input, select { font: inherit; font-size: 16px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); max-width: 100%; }
 label.block input, label.block select { display: block; width: 100%; margin-top: 3px; }
 details { border-top: 1px solid var(--line); padding: 6px 0; }

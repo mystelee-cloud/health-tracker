@@ -375,6 +375,7 @@ function aiSettingsHTML(s, pid) {
         ${PROVIDERS.map(x => `<option value="${esc(x.id)}" ${x.id === p.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}
       </select></label>
       <label class="block">API 키 <input type="password" id="apiKey" value="${esc(s.keys[p.id] || '')}" placeholder="${esc(p.keyHint)}" autocomplete="off"></label>
+      ${p.notice ? `<p class="muted">${esc(p.notice)}</p>` : ''}
       <p class="muted">키 발급: <a href="${esc(p.keyPage)}" target="_blank" rel="noopener noreferrer">${esc(p.keyPage)}</a></p>
       <label class="block">모델 <select id="model">
         ${p.models.map(m => `<option value="${esc(m.id)}" ${m.id === model ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
