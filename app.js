@@ -468,7 +468,11 @@ document.querySelector('nav').onclick = e => {
 };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-const APP_VERSION = 'v3 (2026-12-02)';
+const APP_VERSION = 'v4 (2026-12-02)';
+// 표를 화면 높이에 맞추려고 상단 머리 높이를 CSS 변수로 넘긴다.
+const setHeadH = () => document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
+setHeadH();
+window.addEventListener('resize', setHeadH);
 if ('serviceWorker' in navigator) {
   // 새 버전이 설치되어 이 화면을 넘겨받으면 한 번 새로고침해서 바로 새 화면을 보여 준다.
   const hadController = !!navigator.serviceWorker.controller;
